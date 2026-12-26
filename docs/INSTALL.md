@@ -170,7 +170,8 @@ turns it off on a new installation, and `"update_check": false` in `config.json`
 an existing one.
 
 - **From ZimaOS**: with the store added, the update shows up in the *Update* tab of the
-  installed apps, sometimes as *Image update available*. Settings and folders stay as
+  installed apps, sometimes as *Image update available*. ZimaOS reads its stores
+  again once a day, around midnight, so it can take until the next day. Settings and folders stay as
   they are. If the app was installed by hand from a compose file, ZimaOS does not know
   which store it belongs to until its `x-casaos` block has these two lines:
   ```yaml
