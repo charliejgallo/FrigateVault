@@ -4,7 +4,7 @@
 name: frigatevault
 services:
   frigatevault:
-    image: ghcr.io/charliejgallo/frigatevault:1.1.0
+    image: ghcr.io/charliejgallo/frigatevault:1.2.0
     container_name: frigatevault
     restart: unless-stopped
     logging:
@@ -195,10 +195,13 @@ x-casaos:
         - El volumen /archive: una carpeta en el disco grande, nunca en /DATA.
 
         Paso a paso (en inglés): https://github.com/charliejgallo/FrigateVault/blob/main/docs/INSTALL.md
-  version: '1.1.0'
+  version: '1.2.0'
   update_at: '2026-12-26'
   release_notes:
     en_US: |
-      - The usernames and passwords of Frigate's folder and of MQTT can be changed from the
-        panel, under *Settings*. They are tried before being saved, and need no restart.
-      - The password of the panel can be changed there too.
+      - The upload queue no longer depends on Dropbox, as groundwork for other cloud services.
+        Nothing changes for existing installations: same settings, same Home Assistant entities.
+      - Reviewed videos can be removed from the list of videos not synced. They still count
+        as not synced in the database, but are no longer shown.
+      - The error of a reviewed video is folded.
+      - The hours under the charts line up with their bars.
