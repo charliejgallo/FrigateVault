@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "store_id": "charliejgallo-frigatevault",
+  "name": {
+    "en_US": "FrigateVault"
+  },
+  "description": {
+    "en_US": "Long-term archive for Frigate events.",
+    "es_ES": "Archivo de largo plazo para los eventos de Frigate."
+  },
+  "maintainer": "charliejgallo",
+  "url": "https://github.com/charliejgallo/FrigateVault"
+}

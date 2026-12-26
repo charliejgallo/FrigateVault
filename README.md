@@ -63,15 +63,15 @@ The reasoning and the measurements behind it are in
 
 ## Install on ZimaOS
 
-Add this repository as a source in the ZimaOS app store, and install FrigateVault
+Add this source in the ZimaOS app store, and install FrigateVault
 with the custom install, to fill in the SMB and MQTT credentials:
 
 ```
-https://github.com/charliejgallo/FrigateVault/archive/refs/heads/main.zip
+https://charliejgallo.github.io/FrigateVault/index.json
 ```
 
-New [releases](https://github.com/charliejgallo/FrigateVault/releases) then show up in
-ZimaOS as updates. It can also be built on the NAS with `install-zimaos.sh`, and other
+The panel shows when there is a new
+[release](https://github.com/charliejgallo/FrigateVault/releases). It can also be built on the NAS with `install-zimaos.sh`, and other
 Docker hosts can use `docker-compose.yml`, which pulls
 `ghcr.io/charliejgallo/frigatevault`.
 

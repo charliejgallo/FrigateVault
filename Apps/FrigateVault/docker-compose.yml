@@ -1,6 +1,6 @@
-# What ZimaOS and CasaOS read when this repository is added as an app store. They
-# offer an update when the image tag here differs from the installed one, so the tag
-# is changed by the release workflow, once the image is published. Not by hand.
+# The app store entry. The store workflow builds the store from it and publishes it on
+# GitHub Pages, where ZimaOS reads it. The image tag, version, date and notes are
+# written by tools/store_version.py when a release is published. Not by hand.
 name: frigatevault
 services:
   frigatevault:
@@ -126,13 +126,16 @@ x-casaos:
   developer: charliejgallo
   category: Media
   hostname: ''
-  icon: https://cdn.jsdelivr.net/gh/charliejgallo/FrigateVault@main/frigatevault/web/icon.svg
+  icon: icon.svg
   index: /
   is_uncontrolled: false
   port_map: '8723'
   scheme: http
   store_app_id: frigatevault
-  thumbnail: ''
+  website: https://github.com/charliejgallo/FrigateVault
+  repo: https://github.com/charliejgallo/FrigateVault
+  support: https://github.com/charliejgallo/FrigateVault/issues
+  docs: https://github.com/charliejgallo/FrigateVault/blob/main/docs/INSTALL.md
   title:
     custom: FrigateVault
     en_US: FrigateVault
@@ -192,3 +195,8 @@ x-casaos:
         - El volumen /archive: una carpeta en el disco grande, nunca en /DATA.
 
         Paso a paso (en inglés): https://github.com/charliejgallo/FrigateVault/blob/main/docs/INSTALL.md
+  version: '1.0.1'
+  update_at: '2026-12-26'
+  release_notes:
+    en_US: |
+      - The Health table says whether the version is up to date, and when that was checked.

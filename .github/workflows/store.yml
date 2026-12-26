@@ -1,0 +1,36 @@
+# Builds the ZimaOS app store from Apps/ and publishes it on GitHub Pages. The release
+# workflow starts it, because a push made by a workflow does not start others.
+name: store
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["Apps/**", "store-config.json", "supported-languages.json", ".github/workflows/store.yml"]
+
+permissions:
+  contents: read
+
+concurrency: store
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: https://charliejgallo.github.io/FrigateVault/index.json
+    steps:
+      - uses: actions/checkout@v4
+      # v1.1.2, the version the official store uses.
+      - uses: IceWhaleTech/build-appstore-action@407bf02f7ca1d3d610c88c895dc28b016bdace48
+        with:
+          base-url: https://charliejgallo.github.io/FrigateVault
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v4

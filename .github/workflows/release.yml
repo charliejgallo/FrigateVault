@@ -1,6 +1,6 @@
 # Pushing a tag such as v1.2.0 publishes that version, in this order: tests, image,
-# GitHub release, app store manifest. The manifest goes last because ZimaOS offers the
-# update as soon as it changes, and by then the image must exist.
+# GitHub release, app store. The store goes last because ZimaOS offers the update as
+# soon as it changes, and by then the image must exist.
 name: release
 
 on:
@@ -24,6 +24,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -67,9 +68,11 @@ jobs:
         run: |
           git fetch origin main
           git checkout -B main origin/main
-          sed -i -E "s#(image: $IMAGE):.*#\1:$VERSION#" Apps/FrigateVault/docker-compose.yml
-          git diff --quiet && exit 0
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "App store: offer $VERSION"
-          git push origin main
+          python3 tools/store_version.py "$VERSION" /tmp/notes.md
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "App store: offer $VERSION"
+            git push origin main
+          fi
+          gh workflow run store.yml --ref main

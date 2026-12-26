@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import runpy
 import shutil
 import sqlite3
 import stat
@@ -208,9 +209,23 @@ class TestPublicacion(unittest.TestCase):
         self.assertRegex(y, r"(?m)^  is_uncontrolled: false$")
         v = re.search(r"(?m)^    image: ghcr\.io/charliejgallo/frigatevault:(\S+)$", y)[1]
         self.assertLessEqual(parse(v), parse(VERSION), "no se ofrece lo que no está publicado")
+        self.assertRegex(y, rf"(?m)^  version: '{re.escape(v)}'$")
         self.assertNotIn("$", y, "ZimaOS sustituye las variables")
         for secreto in ("FV_SMB_PASS", "FV_MQTT_PASS", "FV_PASSWORD"):
             self.assertRegex(y, rf"(?m)^      {secreto}: ''$")
+
+    def test_ofrecer_una_version_solo_cambia_lo_suyo(self):
+        ruta = os.path.join(RAIZ, "tools", "store_version.py")
+        offer = runpy.run_path(ruta)["offer"]
+        y = self.leer("Apps", "FrigateVault", "docker-compose.yml")
+        n = offer(y, "9.8.7", "- Una\n\n- Dos: \\1\n", "2030-01-02")
+        i = n.index("  version:")
+        self.assertEqual(n[i:], "  version: '9.8.7'\n  update_at: '2030-01-02'\n  release_notes:\n"
+                                "    en_US: |\n      - Una\n\n      - Dos: \\1\n")
+        self.assertIn("frigatevault:9.8.7\n", n)
+        sin = lambda t: re.sub(r"frigatevault:\d\S+", "", t[:t.index("  version:")])
+        self.assertEqual(sin(n), sin(y))
+        self.assertEqual(offer(n, "9.8.7", "- Una\n\n- Dos: \\1", "2030-01-02"), n)
 
     def test_la_version_tiene_sus_novedades(self):
         self.assertIsNotNone(parse(VERSION))

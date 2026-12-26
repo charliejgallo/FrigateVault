@@ -162,10 +162,11 @@ FrigateVault does not update itself. Replacing its own container would need the
 Docker socket, which is full control of the NAS, for a service that otherwise runs
 without privileges.
 
-ZimaOS already does it. It looks up the `store_app_id` of an installed app in its
-app stores and compares the image tags. If they differ it offers an update, which
-replaces the image and keeps environment, ports and volumes. A store is a zip with an
-`Apps/` folder, so this repository is one.
+ZimaOS already does it for the apps installed from its stores. Since the store format
+changed, a store is a set of static files with an `index.json`, built from `Apps/` with
+the official action and published on GitHub Pages by the `store` workflow. The older
+format, a zip of the repository, is only read by older versions: ZimaOS 1.8 still
+accepts it on its command line, into a list that its app store does not show.
 
 ZimaOS undoes an update when the download fails, but not when the new version starts
 badly. That is why the database is copied before a new version first opens it. The
@@ -174,8 +175,8 @@ in a loop, the first copy, the good one, is never overwritten.
 
 **To release a version**, change `frigatevault/version.py`, add its section to
 `CHANGELOG.md`, commit, and push a tag such as `v1.2.0`. The workflow runs the tests,
-publishes the image, creates the release and, last, changes the tag in
-`Apps/FrigateVault/docker-compose.yml`. In any other order ZimaOS could offer an image
+publishes the image, creates the release and, last, changes the version in
+`Apps/FrigateVault/docker-compose.yml` and publishes the store. In any other order ZimaOS could offer an image
 that does not exist yet.
 
 ## Smaller lessons

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="s" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#dbeafe" stop-opacity=".85"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#g)"/>
+  <!-- Caja fuerte: lo que hace la app es guardar, no vigilar. -->
+  <rect x="104" y="132" width="304" height="248" rx="28" fill="url(#s)"/>
+  <rect x="136" y="164" width="240" height="184" rx="16" fill="#1e3a8a" opacity=".18"/>
+  <!-- Rueda de la caja, que además sugiere un obturador -->
+  <circle cx="256" cy="256" r="62" fill="none" stroke="#1d4ed8" stroke-width="18"/>
+  <circle cx="256" cy="256" r="18" fill="#1d4ed8"/>
+  <g stroke="#1d4ed8" stroke-width="16" stroke-linecap="round">
+    <path d="M256 170v26"/><path d="M256 316v26"/>
+    <path d="M170 256h26"/><path d="M316 256h26"/>
+  </g>
+  <!-- Patas -->
+  <rect x="140" y="380" width="34" height="34" rx="10" fill="url(#s)"/>
+  <rect x="338" y="380" width="34" height="34" rx="10" fill="url(#s)"/>
+</svg>

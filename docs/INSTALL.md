@@ -87,15 +87,16 @@ the configuration and the database go there.
 
 ## 3. Install
 
-There are two ways. The app store one needs no terminal and gets updates from
-ZimaOS. It is new in version 1.0.0; the other one has been in use for longer.
+There are two ways. The app store one needs no terminal. It is the newest and least
+tested: how ZimaOS handles its updates has not been confirmed yet. The other one has
+been in use for longer.
 
 ### From the ZimaOS app store
 
-1. In the ZimaOS *App Store*, add a source (*More Apps* → *Add source*) with this
-   address:
+1. In the ZimaOS *App Store*, add a source with this address. It needs the app store
+   of ZimaOS 1.8 or a similar version:
    ```
-   https://github.com/charliejgallo/FrigateVault/archive/refs/heads/main.zip
+   https://charliejgallo.github.io/FrigateVault/index.json
    ```
 2. Look for **FrigateVault** and choose the **custom install**, because there are
    values to fill in before it starts. They are in the table below.
@@ -169,8 +170,10 @@ GitHub once a day and sends nothing about your installation. `FV_UPDATE_CHECK=0`
 turns it off on a new installation, and `"update_check": false` in `config.json` on
 an existing one.
 
-- **Installed from the app store**: ZimaOS offers the update like for any other app.
-  It only replaces the image; your settings and folders stay as they are.
+- **Installed from the app store**: ZimaOS should offer the update like for any other
+  app. It only does so for apps installed from a store, not for customized ones. For
+  those, change the image tag in the app's settings, for example from `1.0.0` to
+  `1.0.1`, and save.
 - **Built on the NAS**: `docker restart` does **not** run new code, the container has
   to be recreated. This does it, also when the container is managed by ZimaOS:
   ```bash
