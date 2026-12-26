@@ -247,7 +247,7 @@ async function cargarEstado() {
   const met = await api('/api/metrics?days=7').catch(() => null);
   if (met) {
     tabla($('#motivos'), [
-      { t: T('motivo'), v: (r) => r.reason || '—' },
+      { t: T('motivo'), v: (r) => T(r.reason || '—') },
       { t: T('eventos'), n: 1, v: (r) => r.n },
     ], met.skip_reasons);
   }
@@ -847,7 +847,7 @@ function pintarEventos() {
       { t: T('dura'), n: 1, v: (e) => `${(e.duration || 0).toFixed(0)}s` },
       { t: T('vídeo'), v: (e) => e.video_id ? (e.gaps ? T('sí (-{0}s)', (e.gap_seconds||0).toFixed(0)) : T('sí')) : T('no') },
       { t: T('ocupa'), n: 1, v: (e) => bytes(e.bytes) },
-      { t: T('motivo'), v: (e) => e.selected ? '' : (e.reason || '') },
+      { t: T('motivo'), v: (e) => e.selected ? '' : T(e.reason || '') },
     ], EV.items);
     const tb = $('#ev-tabla').tBodies[0];
     if (tb) [...tb.rows].forEach((tr, i) => {

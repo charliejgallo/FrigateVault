@@ -82,9 +82,8 @@ Now they go in batches of up to 1,000 (`files/delete_batch`). Dropbox runs each
 batch in the background at 4 to 6 files per second, so a batch takes minutes. The
 first version waited for it, which held uploads back and gave up too early. Now the
 batch is requested, uploads carry on, and its progress is checked every few
-seconds, until nothing is expired. Dropbox reports a
-result per file: only what it confirms, or says is already gone, is marked as
-deleted.
+seconds, until nothing is expired. Dropbox reports a result per file: only what it
+confirms, or says is already gone, is marked as deleted.
 
 ## An outage is not a failure
 

@@ -1,53 +1,152 @@
-# Installing on ZimaOS
+# Installing on a ZimaBoard
 
-## Before you start
+Step by step, for a ZimaBoard or any other NAS with ZimaOS. It was written and
+tested on a ZimaBoard 2 with ZimaOS 1.8. CasaOS and other Docker hosts should work
+too, but have not been tested.
 
-You need, from the Home Assistant server:
+## First: is this for you?
 
-- **SMB credentials** for the share that holds `/media/frigate` (the Samba add-on
-  publishes it as `media`).
-- **The MQTT user and password** of Frigate's broker.
+**FrigateVault was built for one particular setup.** It is not a general backup
+tool for Frigate. It makes sense if yours looks like this:
 
-Dropbox is optional and is authorized later from the panel.
+```
+   Home Assistant server                          NAS (ZimaBoard)
+ ┌──────────────────────────┐                ┌──────────────────────────┐
+ │ Frigate, as an app       │   MQTT, SMB    │ FrigateVault             │
+ │ records to its LOCAL     │ ◀───────────── │ copies each event to the │ ──▶ Dropbox
+ │ /media/frigate           │   (it reads)   │ big disk                 │    (optional)
+ └──────────────────────────┘                └──────────────────────────┘
+```
 
-## ZimaOS quirks
+- Home Assistant and Frigate run on one machine, and the NAS is another one.
+- Frigate records to the local `media` folder of that machine.
+- You want to keep events for longer than that disk allows.
 
-**`/DATA` is not the big disk.** It lives on the small system eMMC. Configuration
-and database go there; the video archive must go to the data volume, for example
-`/media/NAS-Storage`.
+### The problem it solves
 
-**The root filesystem is read-only.** Docker fails with
-`mkdir /root/.docker: read-only file system`. The installer sets a writable
-`DOCKER_CONFIG`; if you run Docker by hand, export it yourself.
+Frigate used to record straight to the NAS, on an SMB share that Home Assistant
+mounted under `/media`. That depends on the order in which the machines start:
 
-**The Docker socket is root-only**, even though `docker --version` works. Use
-`sudo`.
+1. The Frigate server starts before the NAS, so the share is not there yet.
+2. Frigate does not find its folder and creates it, on the server's own disk.
+3. The NAS comes up, but Home Assistant OS no longer mounts the share, because
+   that location already exists on the local disk.
 
-## Install
+From then on, recordings go to the wrong disk until someone notices and sorts it
+out by hand.
 
-Copy the project to the NAS and build it there:
+FrigateVault turns it around. Frigate always records locally and does not need the
+NAS for anything. The NAS is the one that connects, reads and keeps its own copy,
+so the two machines can start in any order.
+
+**What it does not do:** it learns about events as they happen. Whatever Frigate
+detects while the NAS is off, or while FrigateVault is stopped, stays in Frigate
+for as long as Frigate keeps it, but is not archived afterwards.
+
+### When you do not need it
+
+- Frigate already runs on the NAS: raise its own retention instead.
+- Your server's disk already holds as many days as you want.
+- You want to archive continuous recordings: only events are copied.
+
+## 1. Prepare Home Assistant
+
+**Frigate must record locally.** If it still records to a network share, move it
+back to the local disk first. Recording has to be enabled, because videos are cut
+out of the recordings:
+
+```yaml
+record:
+  enabled: true
+```
+
+A few days of retention for alerts and detections are enough. They are the margin
+FrigateVault has to catch up if something fails.
+
+**MQTT.** Frigate must be connected to a broker, usually the Mosquitto app. Create
+a Home Assistant user for FrigateVault under *Settings → People → Users*;
+Mosquitto accepts it.
+
+**Samba.** Install the *Samba share* app, set a username and password, and leave
+`media` among its enabled shares. From another computer you should be able to open
+`smb://<home-assistant-ip>/media` and see `frigate/recordings` inside.
+
+Give Home Assistant a fixed IP address, or a DHCP reservation in your router.
+
+## 2. Prepare the ZimaBoard
+
+1. Turn on SSH: *Settings → Developer Mode → SSH Access*.
+2. Connect with your ZimaOS user:
+   ```bash
+   ssh <user>@<nas-ip>
+   ```
+3. Find where the big disk is mounted:
+   ```bash
+   df -h | grep /media
+   ```
+   With a RAID called `NAS-Storage` it is `/media/NAS-Storage`. The archive goes
+   there. **`/DATA` is not the big disk**: it lives on the small internal storage,
+   and only the configuration and the database go there.
+
+## 3. Download and configure
 
 ```bash
-scp -r FrigateVault/ your-nas:/DATA/
+sudo git clone https://github.com/charliejgallo/FrigateVault.git /DATA/FrigateVault
 ```
 
 ```bash
-cd /DATA/FrigateVault && cp .env.example .env
+cd /DATA/FrigateVault && sudo cp .env.example .env && sudo chmod 600 .env
 ```
 
-Fill in `.env`, then:
+```bash
+sudo vi .env
+```
+
+What you need to fill in:
+
+| Variable | What to put |
+|---|---|
+| `FV_SMB_HOST` | IP address of the Home Assistant server |
+| `FV_SMB_USER`, `FV_SMB_PASS` | Username and password of the Samba app |
+| `FV_MQTT_USER`, `FV_MQTT_PASS` | The MQTT user from step 1 |
+| `FV_ARCHIVE_HOST_DIR` | A folder on the big disk, such as `/media/NAS-Storage/Frigate/archive` |
+| `FV_PASSWORD` | Password for the panel |
+| `FV_LANG` | `en`, `es` or `pt` |
+| `FV_NAS_DAYS`, `FV_MAX_GIB` | How long to keep videos, and how much space they may take |
+| `TZ` | Your time zone, such as `Europe/Madrid` |
+
+These values are used on the first start only. After that, everything is changed
+from the panel.
+
+## 4. Install
 
 ```bash
 sudo ./install-zimaos.sh
 ```
 
-The first build takes a few minutes because it downloads ffmpeg. The panel ends up
-at `http://<nas-ip>:8723`.
+It builds the image on the ZimaBoard itself, which takes a few minutes the first
+time because it downloads ffmpeg. At the end it shows the address of the panel:
+`http://<nas-ip>:8723`.
 
-Open the **Simulator** before leaving it running: it tells you how many days your
-space cap will last with the filters you have.
+It stops if the archive folder would end up on the system disk. That means the big
+disk is not mounted or the path is wrong.
 
-## Add it to the ZimaOS home screen
+## 5. Check that it works
+
+1. The status at the top of the panel should go from *starting* to *ok*, with
+   *MQTT connected*.
+2. Walk in front of a camera. The event appears in the **Events** tab a while after
+   it ends: it waits 30 seconds for Frigate to finish writing the video.
+3. Open the **Simulator** after a day or two. It works out, from your own events,
+   how many days fit in the space you gave it.
+
+If the status does not reach *ok*, it says why. See
+[Troubleshooting](#troubleshooting).
+
+In Home Assistant, a *FrigateVault* device appears on its own under the MQTT
+integration.
+
+## 6. Add it to the ZimaOS home screen (optional)
 
 CasaOS always pulls images, even with `pull_policy: never`, so the image has to be
 in a registry. The installer runs one on the NAS that only listens on `127.0.0.1`.
@@ -62,10 +161,18 @@ in a registry. The installer runs one on the NAS that only listens on `127.0.0.1
    sudo ./install-zimaos.sh publish
    ```
 3. Copy `casaos-app.example.yml` to `casaos-app.yml` and replace the placeholders.
-   CasaOS does not read `.env`, so the credentials go in the file. Git ignores it:
-   **do not commit it**.
+   CasaOS does not read `.env`, so the credentials and the archive path go in the
+   file. Git ignores it: **do not commit it**.
 4. In ZimaOS, press **+** next to *Apps*, choose **Install a customized app** and
    paste the file.
+
+## 7. Copy to Dropbox (optional)
+
+Create your own free app at
+[dropbox.com/developers/apps](https://www.dropbox.com/developers/apps): *Create
+app* → *Scoped access* → **App folder**. Under *Permissions* enable
+`files.content.write` and `files.content.read`. Then paste the **App key** in the
+panel's Dropbox tab. No secret is needed: it uses PKCE.
 
 ## Update
 
@@ -73,6 +180,10 @@ in a registry. The installer runs one on the NAS that only listens on `127.0.0.1
 image it already had. It has to be recreated, and when the app was installed from
 the ZimaOS screen the compose file that counts is the one CasaOS keeps under
 `/var/lib/casaos/apps/`. This does everything:
+
+```bash
+cd /DATA/FrigateVault && sudo git pull
+```
 
 ```bash
 sudo ./install-zimaos.sh update
@@ -110,24 +221,34 @@ a change made in the panel.
 
 Set a password: the panel serves your camera footage.
 
-## Dropbox
-
-Create your own free app at
-[dropbox.com/developers/apps](https://www.dropbox.com/developers/apps): *Create
-app* → *Scoped access* → **App folder**. Under *Permissions* enable
-`files.content.write` and `files.content.read`. Then paste the **App key** in the
-panel's Dropbox tab. No secret is needed: it uses PKCE.
-
 ## Troubleshooting
 
 ```bash
-sudo ./install-zimaos.sh logs
+cd /DATA/FrigateVault && sudo ./install-zimaos.sh logs
 ```
 
-- **State is `advertencia`**: a few videos could not be synced. The *Resumen* tab
+- **It never reaches `ok`**: the reason next to the status says which side fails.
+  For MQTT, check the username and password. For Frigate's folder, check that
+  `media` is enabled in the Samba app.
+- **State is `warning`**: a few videos could not be synced. The *Overview* tab
   lists them with the reason.
-- **"sin grabación disponible" on many events**: Frigate had already purged those
+- **"no recording available" on many events**: Frigate had already purged those
   segments, or the settle delay is too short.
 - **"Unable to negotiate common mechanism"**: Kerberos was negotiated where only
   NTLM exists. The client falls back on its own; `FV_SMB_AUTH=ntlm` forces it.
 - **The queue keeps growing**: tighten the filters or raise `--workers`.
+- **`mkdir /root/.docker: read-only file system`** when running Docker by hand: the
+  ZimaOS root filesystem is read-only. Run
+  `export DOCKER_CONFIG=/DATA/AppData/.docker` first; the installer already does.
+- **`permission denied` on the Docker socket**: use `sudo`.
+
+## Uninstall
+
+```bash
+cd /DATA/FrigateVault && sudo ./install-zimaos.sh down
+```
+
+If you installed it from the ZimaOS screen, remove it from there, without deleting
+the app's data if it offers to. Your videos stay
+in the archive folder, and the configuration in `/DATA/AppData/frigatevault`.
+Delete them by hand if you no longer want them.

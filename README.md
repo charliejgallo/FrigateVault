@@ -20,6 +20,11 @@ optional second copy on Dropbox.
 - **Tells a lost video from a broken system** (see [Health](#health)).
 - **English, Spanish and Portuguese** (see [Languages](#languages)).
 
+> **Made for one particular setup:** Home Assistant and Frigate on one machine,
+> recording to its local `media` folder, and the NAS on another. It replaces having
+> Frigate record straight to a NAS share, which broke whenever the Frigate server
+> started before the NAS. [Is this for you?](docs/INSTALL.md#first-is-this-for-you)
+
 It has been running in one house since September 2026, archiving a few thousand
 events a day.
 
@@ -61,8 +66,9 @@ cp .env.example .env         # fill in the SMB and MQTT credentials
 sudo ./install-zimaos.sh     # builds the image and starts the container
 ```
 
-The panel is then at `http://<nas-ip>:8723`. Full guide, including how to add it
-to the ZimaOS home screen: [docs/INSTALL.md](docs/INSTALL.md).
+The panel is then at `http://<nas-ip>:8723`. The step-by-step guide for a
+ZimaBoard, starting with what to prepare in Home Assistant, is in
+[docs/INSTALL.md](docs/INSTALL.md).
 
 ## Health
 

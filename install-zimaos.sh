@@ -22,7 +22,6 @@
 set -e
 
 CONFIG_DIR=${CONFIG_DIR:-/DATA/AppData/frigatevault}
-ARCHIVE_DIR=${ARCHIVE_DIR:-/media/NAS-Storage/Media/Frigate/archive}
 ACTION=${1:-up}
 
 # ZimaOS has a read-only root, so Docker cannot create ~/.docker and fails with
@@ -36,6 +35,24 @@ compose() {
     else
         docker-compose "$@"
     fi
+}
+
+# Value of a variable in .env, the same file Docker Compose reads.
+from_env() {
+    sed -n "s/^$1=//p" .env | tail -1 | tr -d "\"'\r"
+}
+
+# True if a path would end up on the system disk. That is what happens when the
+# big disk is not mounted: the folder is created underneath, on the small eMMC,
+# and everything seems to work until it fills up.
+on_system_disk() {
+    dir=$1
+    while [ ! -d "$dir" ]; do dir=$(dirname "$dir"); done
+    dev=$(stat -c %d "$dir")
+    for sys in / /DATA; do
+        [ -d "$sys" ] && [ "$(stat -c %d "$sys")" = "$dev" ] && return 0
+    done
+    return 1
 }
 
 REGISTRY=${REGISTRY:-localhost:5000}
@@ -115,17 +132,30 @@ fi
 if [ ! -f .env ]; then
     echo
     echo "STOP: the .env file with the credentials is missing."
-    echo "  cp .env.example .env   and fill in FV_SMB_USER, FV_SMB_PASS,"
+    echo "  cp .env.example .env   and fill in FV_SMB_HOST, FV_SMB_USER, FV_SMB_PASS,"
     echo "  FV_MQTT_USER and FV_MQTT_PASS."
     exit 2
 fi
 chmod 600 .env
 
+ARCHIVE_DIR=${ARCHIVE_DIR:-$(from_env FV_ARCHIVE_HOST_DIR)}
+ARCHIVE_DIR=${ARCHIVE_DIR:-/media/NAS-Storage/Media/Frigate/archive}
+export FV_ARCHIVE_HOST_DIR="$ARCHIVE_DIR"
+if on_system_disk "$ARCHIVE_DIR" && [ "${ALLOW_SYSTEM_DISK:-0}" != "1" ]; then
+    echo
+    echo "STOP: $ARCHIVE_DIR"
+    echo "is on the system disk, not on a data disk. Either the disk is not mounted or"
+    echo "the path is wrong. Look for the right one with 'df -h' and set"
+    echo "FV_ARCHIVE_HOST_DIR in .env. If it is what you want, run this with"
+    echo "ALLOW_SYSTEM_DISK=1."
+    exit 3
+fi
+
 echo "==> preparing folders"
 mkdir -p "$CONFIG_DIR" "$ARCHIVE_DIR"
 # The container drops to PUID:PGID right after starting and must be able to write.
-PUID=$(grep -E '^\s+PUID:' docker-compose.yml | tr -d ' "' | cut -d: -f2)
-PGID=$(grep -E '^\s+PGID:' docker-compose.yml | tr -d ' "' | cut -d: -f2)
+PUID=${PUID:-$(from_env PUID)}
+PGID=${PGID:-$(from_env PGID)}
 # No -R: the archive can hold a huge number of files, and being able to create
 # inside is all that is needed.
 chown "${PUID:-999}:${PGID:-1000}" "$CONFIG_DIR" "$ARCHIVE_DIR" 2>/dev/null || true

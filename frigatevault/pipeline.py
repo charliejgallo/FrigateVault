@@ -19,10 +19,11 @@ from .assembler import AssemblyError, Plan, SourceUnusable, assemble, plan_event
 from .filters import VideoFilter
 from .mqtt import Event
 from .paths import archive_path
-from .i18n import tr
+from .i18n import N_, tr
 from .smb import SmbClient, SmbError, SmbUnavailable
 
-SIN_GRABACION = "sin grabación disponible"
+# Se guarda en español y se traduce al mostrarlo.
+SIN_GRABACION = N_("sin grabación disponible")
 
 # Pasada una hora del suceso, un segmento a medias ya no se va a terminar.
 ORIGEN_DEFINITIVO = 3600.0

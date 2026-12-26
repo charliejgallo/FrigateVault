@@ -20,6 +20,8 @@ services:
 
     environment:
       FV_LANG: ${FV_LANG:-en}
+      # Panel password. Used only while none is set; stored hashed.
+      FV_PASSWORD: ${FV_PASSWORD:-}
 
       # -- Source: SMB share of the Home Assistant server --------------------
       FV_SMB_HOST: ${FV_SMB_HOST:?missing in .env}
@@ -61,8 +63,8 @@ services:
 
       # uid/gid of the user that owns the share, so archived files are reachable
       # over the network without fixing permissions by hand.
-      PUID: "999"
-      PGID: "1000"
+      PUID: ${PUID:-999}
+      PGID: ${PGID:-1000}
       TZ: ${TZ:-Etc/UTC}
 
     volumes:
