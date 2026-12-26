@@ -214,3 +214,18 @@ itself without `config.local.json`.
 | `i18n.py`, `web/i18n/` | Languages |
 | `browse.py`, `media.py` | Event browser and thumbnails |
 | `api.py`, `web/` | Panel |
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE): free for any non-commercial use,
+including personal projects, study and research. Commercial use needs a separate
+license from the author.
+
+Dependencies are installed separately and keep their own licenses: MIT, BSD,
+Apache-2.0, MPL-2.0 (certifi) and PSF-2.0; paho-mqtt is used under its BSD option.
+ffmpeg (LGPL/GPL) runs as a separate program and is not part of this repository.
+Anyone distributing a built Docker image must also meet the licenses of what is
+inside it, ffmpeg's in particular.
+
+FrigateVault is an independent project, not affiliated with Frigate, Home
+Assistant or Dropbox.
