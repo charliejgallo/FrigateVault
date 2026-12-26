@@ -2,6 +2,12 @@
 
 The section of each version is published as its release notes.
 
+## 1.1.0
+
+- The usernames and passwords of Frigate's folder and of MQTT can be changed from the
+  panel, under *Settings*. They are tried before being saved, and need no restart.
+- The password of the panel can be changed there too.
+
 ## 1.0.1
 
 - The Health table says whether the version is up to date, and when that was checked.

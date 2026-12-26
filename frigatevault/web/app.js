@@ -446,6 +446,10 @@ async function cargarConfig() {
   $('#sim-snap').value = c.keep_clean_copies ? 'both' : c.keep_snapshots ? 'jpg' : 'none';
   (c.filter.exclude_cameras || []).forEach((cam) => { estadoCam[cam] = false; });
 
+  $('#con-smb-user').value = c.smb_user;
+  $('#con-mqtt-user').value = c.mqtt_user;
+  $('#pw-actual-l').hidden = !c.password_set;
+
   tabla($('#cfg-conn'), [
     { t: T('qué'), v: (r) => r.k }, { t: T('valor'), v: (r) => r.v },
   ], [
@@ -497,6 +501,36 @@ async function guardarConfig(donde) {
 }
 $('#cfg-guardar').onclick = () => guardarConfig($('#cfg-estado'));
 $('#cfg-guardar2').onclick = () => guardarConfig($('#cfg-estado2'));
+
+for (const que of ['smb', 'mqtt']) {
+  $(`#con-${que}-ok`).onclick = async (ev) => {
+    const boton = ev.currentTarget, estado = $(`#con-${que}-estado`), clave = $(`#con-${que}-pass`);
+    boton.disabled = true;
+    estado.textContent = T('probando…');
+    try {
+      await put('/api/connection', { which: que,
+        username: $(`#con-${que}-user`).value, password: clave.value });
+      clave.value = '';
+      estado.textContent = T('funciona; guardado');
+      cargarEstado();
+    } catch (e) { estado.textContent = T('error: {0}', e.message); }
+    boton.disabled = false;
+  };
+}
+
+$('#pw-ok').onclick = async () => {
+  const [actual, nueva, repite] = ['#pw-actual', '#pw-nueva', '#pw-repite'].map((s) => $(s));
+  const estado = $('#pw-estado');
+  if (!nueva.value) { estado.textContent = T('escribe la contraseña nueva'); return; }
+  if (nueva.value !== repite.value) { estado.textContent = T('las dos no coinciden'); return; }
+  const primera = $('#pw-actual-l').hidden;
+  try {
+    await post('/api/password', { current: actual.value, new: nueva.value });
+    if (primera) { location.reload(); return; }      // antes no había sesión: toca entrar
+    actual.value = nueva.value = repite.value = '';
+    estado.textContent = T('contraseña cambiada');
+  } catch (e) { estado.textContent = T('error: {0}', e.message); }
+};
 
 // -- purga -----------------------------------------------------------------
 let planActual = null;

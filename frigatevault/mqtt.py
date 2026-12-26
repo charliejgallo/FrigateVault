@@ -20,7 +20,13 @@ from typing import Callable
 
 import paho.mqtt.client as mqtt
 
+from .i18n import tr
+
 log = logging.getLogger(__name__)
+
+
+class MqttError(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -91,6 +97,36 @@ class Event:
         except (KeyError, TypeError, ValueError):
             log.warning("mensaje de evento no interpretable: %.200s", payload)
             return None
+
+
+def check_login(cfg: MqttConfig, timeout: float = 8.0) -> None:
+    """Prueba usuario y contraseña con una conexión aparte, sin tocar la que escucha."""
+    listo, respuesta = threading.Event(), []
+    c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, clean_session=True,
+                    client_id=f"frigatevault-test-{uuid.uuid4().hex[:8]}")
+    c.connect_timeout = timeout
+    if cfg.username:
+        c.username_pw_set(cfg.username, cfg.password)
+
+    def conectado(client, userdata, flags, rc, properties=None):
+        respuesta.append(rc)
+        listo.set()
+
+    c.on_connect = conectado
+    try:
+        try:
+            c.connect(cfg.host, cfg.port, keepalive=30)
+        except OSError as e:
+            raise MqttError(tr("no se pudo conectar a {0}: {1}", cfg.host, e)) from e
+        c.loop_start()
+        if not listo.wait(timeout):
+            raise MqttError(tr("no se pudo conectar a {0}: {1}", cfg.host,
+                               tr("no contesta")))
+        if respuesta[0] != 0:
+            raise MqttError(tr("el servidor rechazó ese usuario o contraseña"))
+    finally:
+        c.disconnect()
+        c.loop_stop()
 
 
 class EventListener:
@@ -188,6 +224,16 @@ class EventListener:
         except Exception:  # noqa: BLE001 - publicar nunca puede tumbar el servicio
             log.debug("no se pudo publicar en %s", topic, exc_info=True)
             return False
+
+    def set_login(self, cfg: MqttConfig) -> None:
+        """Vuelve a conectar con otras credenciales."""
+        self.stop()
+        self.connected.clear()
+        self.rejected = ""
+        self.down_since = time.time()
+        self.cfg = cfg
+        self._client.username_pw_set(cfg.username or None, cfg.password or None)
+        self.start()
 
     def stop(self) -> None:
         if self.will:

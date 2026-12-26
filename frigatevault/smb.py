@@ -21,6 +21,7 @@ from typing import Iterator
 import smbclient
 import smbclient.path
 import smbclient.shutil
+from smbprotocol.exceptions import SMBAuthenticationError
 
 from .i18n import tr
 
@@ -39,6 +40,10 @@ class SmbNotFound(SmbError):
     vacío, un corte de red se convierte en vídeos que faltan sin que nadie se
     entere.
     """
+
+
+class SmbLoginError(SmbError):
+    """El servidor contesta, pero no con este usuario y contraseña."""
 
 
 class SmbUnavailable(SmbError):
@@ -63,6 +68,14 @@ _NTSTATUS_RED = {
     0xC00000B5,   # IO_TIMEOUT
     0xC000020C,   # CONNECTION_DISCONNECTED
     0xC000020D,   # CONNECTION_RESET
+}
+
+_NTSTATUS_LOGIN = {
+    0xC000006D,   # LOGON_FAILURE
+    0xC0000064,   # NO_SUCH_USER
+    0xC000006A,   # WRONG_PASSWORD
+    0xC000006E,   # ACCOUNT_RESTRICTION
+    0xC0000072,   # ACCOUNT_DISABLED
 }
 
 
@@ -143,6 +156,49 @@ class SmbClient:
                 ultimo = e
                 log.debug("SMB con %s falló: %s", protocolo, e)
         raise SmbUnavailable(tr("no se pudo conectar a {0}: {1}", self.cfg.host, ultimo)) from ultimo
+
+    def check_login(self, cfg: SmbConfig, path: str = "") -> None:
+        """Prueba otras credenciales, sin tocar la sesión en uso.
+
+        Con su propia caché de conexiones: la librería reutiliza la sesión abierta
+        si el usuario coincide, y daría por buena cualquier contraseña.
+        """
+        cache: dict = {}
+        prueba = SmbClient(cfg)
+        ultimo = None
+        try:
+            for protocolo in dict.fromkeys((cfg.auth_protocol, "ntlm")):
+                try:
+                    smbclient.register_session(
+                        cfg.host, username=cfg.username, password=cfg.password,
+                        port=cfg.port, auth_protocol=protocolo, connection_timeout=10,
+                        connection_cache=cache)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    ultimo = e
+            else:
+                raise ultimo
+            smbclient.listdir(prueba.unc(path), port=cfg.port, connection_cache=cache)
+        except Exception as e:  # noqa: BLE001 - la librería lanza de todo
+            if (isinstance(e, SMBAuthenticationError)
+                    or (getattr(e, "status", 0) or 0) & 0xFFFFFFFF in _NTSTATUS_LOGIN):
+                raise SmbLoginError(tr("el servidor rechazó ese usuario o contraseña")) from e
+            if isinstance(e, OSError) and e.errno in (errno.EACCES, errno.ENOENT):
+                raise SmbLoginError(tr("ese usuario no puede leer la carpeta de Frigate")) from e
+            raise SmbUnavailable(tr("no se pudo conectar a {0}: {1}", cfg.host, e)) from e
+        finally:
+            try:
+                smbclient.delete_session(cfg.host, port=cfg.port, connection_cache=cache,
+                                         timeout=5)
+            except Exception:  # noqa: BLE001
+                log.debug("fallo al cerrar la sesión de prueba", exc_info=True)
+
+    def set_login(self, cfg: SmbConfig) -> None:
+        """Pasa a usar otras credenciales. Lo que esté a medias se reintenta solo."""
+        self.cfg = cfg
+        self._connected = True          # aunque no lo sepamos, puede haber una abierta
+        self.close()
+        self.connect_pending = True
 
     def ping(self, path: str = "") -> None:
         """Comprueba que el share contesta. Un solo intento y sin ruido en el log.

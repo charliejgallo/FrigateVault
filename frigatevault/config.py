@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +31,16 @@ ENV_PREFIX = "FV_"
 
 def _env(nombre: str, por_defecto=None):
     return os.environ.get(ENV_PREFIX + nombre, por_defecto)
+
+
+def write(raw: dict, path: str) -> None:
+    """Guarda el fichero entero o no lo toca. Lleva credenciales: 600 desde que nace."""
+    tmp = path + ".tmp"
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        json.dump(raw, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
 
 
 def bootstrap(path: str = DEFAULT_PATH) -> bool:
@@ -119,9 +129,7 @@ def bootstrap(path: str = DEFAULT_PATH) -> bool:
         "db_path": _env("DB_PATH", "/config/frigatevault.db"),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(raw, f, indent=2, ensure_ascii=False)
-    os.chmod(path, 0o600)
+    write(raw, path)
     return True
 
 
@@ -165,12 +173,27 @@ class Config:
         self.password_hash = hash_password(password) if password else ""
         raw = dict(self._raw)
         raw.setdefault("auth", {})["password_hash"] = self.password_hash
-        tmp = path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(raw, f, indent=2, ensure_ascii=False)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+        write(raw, path)
         self._raw = raw
+
+    def with_login(self, which: str, username: str, password: str = ""):
+        """La conexión `smb` o `mqtt` con otro usuario y contraseña.
+
+        Sin contraseña vale la guardada. El servidor no se puede cambiar por aquí:
+        así la guardada no puede acabar enviada a otro sitio.
+        """
+        actual = getattr(self, which)
+        if not username:
+            return replace(actual, username="", password="")
+        return replace(actual, username=username, password=password or actual.password)
+
+    def set_login(self, which: str, conn, path: str = DEFAULT_PATH) -> None:
+        raw = dict(self._raw)
+        raw[which] = {**raw.get(which, {}), "username": conn.username,
+                      "password": conn.password}
+        write(raw, path)
+        self._raw = raw
+        setattr(self, which, conn)
 
     def validate(self) -> list[str]:
         """Problemas de configuración, en lenguaje llano.

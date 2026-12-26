@@ -232,8 +232,42 @@
     <div class="card">
       <h2>Conexiones</h2>
       <div class="wrap"><table id="cfg-conn"></table></div>
-      <p class="note" data-t>Las credenciales se editan en <span class="mono">config.local.json</span>
-        y nunca se muestran aquí.</p>
+      <p class="note">Si cambias una contraseña en Home Assistant, ponla también aquí.
+        Se prueba antes de guardarla y nunca se muestra. Vacía, vale la que ya está
+        guardada.</p>
+      <h3>Carpeta de Frigate (SMB)</h3>
+      <div class="grid">
+        <label><span class="t">Usuario</span>
+          <input type="text" id="con-smb-user" autocomplete="off"></label>
+        <label><span class="t">Contraseña nueva</span>
+          <input type="password" id="con-smb-pass" autocomplete="new-password"></label>
+      </div>
+      <div style="margin-top:10px"><button class="act" id="con-smb-ok">Probar y guardar</button>
+        <span id="con-smb-estado" class="note"></span></div>
+      <h3 style="margin-top:18px">MQTT</h3>
+      <div class="grid">
+        <label><span class="t">Usuario</span>
+          <input type="text" id="con-mqtt-user" autocomplete="off"></label>
+        <label><span class="t">Contraseña nueva</span>
+          <input type="password" id="con-mqtt-pass" autocomplete="new-password"></label>
+      </div>
+      <div style="margin-top:10px"><button class="act" id="con-mqtt-ok">Probar y guardar</button>
+        <span id="con-mqtt-estado" class="note"></span></div>
+    </div>
+    <div class="card">
+      <h2>Contraseña del panel</h2>
+      <p class="note" style="margin-top:-6px">Al cambiarla se cierran las sesiones de
+        los demás navegadores.</p>
+      <div class="grid">
+        <label id="pw-actual-l"><span class="t">Contraseña actual</span>
+          <input type="password" id="pw-actual" autocomplete="current-password"></label>
+        <label><span class="t">Contraseña nueva</span>
+          <input type="password" id="pw-nueva" autocomplete="new-password"></label>
+        <label><span class="t">Repetir la nueva</span>
+          <input type="password" id="pw-repite" autocomplete="new-password"></label>
+      </div>
+      <div style="margin-top:14px"><button class="act" id="pw-ok">Cambiar contraseña</button>
+        <span id="pw-estado" class="note"></span></div>
     </div>
   </section>
 

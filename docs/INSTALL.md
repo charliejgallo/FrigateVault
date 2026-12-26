@@ -223,7 +223,24 @@ a change made in the panel.
 | `FV_PASSWORD` | Panel password, only if none is set; stored hashed | none |
 | `PUID`, `PGID` | Owner of the archived files | `999` / `1000` |
 
-Set a password: the panel serves your camera footage.
+Set a password: the panel serves your camera footage. Use one of its own, not the one
+of the NAS.
+
+### Passwords
+
+The variables are only read on the first start. From then on the app uses its own
+`config.json`, in the `/config` folder, readable only by its owner. The panel password
+is stored hashed there; the SMB and MQTT ones are not, because the app needs them to
+connect.
+
+Anyone who can open the app's settings in ZimaOS can read the variables. Once the app
+is running you can delete `FV_SMB_PASS`, `FV_MQTT_PASS` and `FV_PASSWORD` from there.
+If `config.json` is ever lost, put them back before starting it: without `FV_PASSWORD`
+the panel would open with no password.
+
+To change any of them later, use *Settings* in the panel (since 1.1.0). If you forgot
+the panel password, delete the `password_hash` value in `config.json`, set
+`FV_PASSWORD` and restart.
 
 ## Troubleshooting
 
@@ -234,7 +251,7 @@ sudo docker logs --tail 100 frigatevault
 - **The panel does not open and the app keeps restarting**: `FV_SMB_HOST` is empty.
   Fill it in, in the app's settings.
 - **It never reaches `ok`**: the reason next to the status says which side fails.
-  For MQTT, check the username and password. For Frigate's folder, check that
+  For MQTT, check the username and password, in *Settings* → *Connections*. For Frigate's folder, check that
   `media` is enabled in the Samba app.
 - **"The archive disk is not the usual one"**: the archive folder is there, but it
   is not on the disk FrigateVault knows. The big disk is probably not mounted. Mount

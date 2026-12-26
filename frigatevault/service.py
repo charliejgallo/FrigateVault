@@ -31,6 +31,7 @@ from .ha import HaDiscovery, build_state
 from .i18n import tr
 from .monitor import Probe, QueueGrowth, check_archive, disk
 from .mqtt import Event, EventListener, Will
+from .mqtt import check_login as check_mqtt
 from .pipeline import Pipeline
 from .recovery import Recovery
 from .retention import Purger
@@ -121,6 +122,7 @@ class Service:
                                               "thumbs"))
         self.alerts = AlertEngine(publish=self._publish_alert, thresholds=cfg.health)
         self._tick_lock = threading.Lock()
+        self._login_lock = threading.Lock()
         self.last_report: dict = {}
 
     # -- ciclo de vida -----------------------------------------------------
@@ -238,6 +240,26 @@ class Service:
         """Otro share del mismo servidor. Comparte la sesión del principal, así que
         no se cierra. Sin insistir: alguno puede no existir."""
         return SmbClient(replace(self.cfg.smb, share=share), retries=2, backoff=0.2)
+
+    def set_login(self, which: str, username: str, password: str, path: str) -> None:
+        """Cambia el usuario y la contraseña de `smb` o de `mqtt`, sin reiniciar.
+
+        Se prueban antes de guardar: una errata aquí dejaría de archivar.
+        """
+        with self._login_lock:
+            nueva = self.cfg.with_login(which, username, password)
+            if which == "smb":
+                self.smb.check_login(nueva, f"{self.cfg.settings.frigate_root}/recordings")
+            else:
+                check_mqtt(nueva)
+            self.cfg.set_login(which, nueva, path)
+            if which == "smb":
+                self.smb.set_login(nueva)
+                self.share_probe.run()
+            elif self.listener:
+                self.listener.set_login(nueva)
+            self._kick.set()
+            log.info("credenciales de %s cambiadas desde el panel", which)
 
     def scan_missing(self, *, days: float = 0.0, since_gap: bool = False) -> dict:
         with self._lock:

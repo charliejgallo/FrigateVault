@@ -16,7 +16,7 @@ import os
 import shutil
 import time
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -34,6 +34,7 @@ from .dropbox import DropboxAuthError, DropboxError, authorize_url, pkce_pair
 from .filters import VideoFilter
 from .frigate_db import FrigateDbError
 from .i18n import tr
+from .mqtt import MqttError
 from .recovery import StalePlan
 from .service import Service
 from .smb import SmbClient, SmbError
@@ -140,6 +141,12 @@ class StarIn(BaseModel):
 class PasswordIn(BaseModel):
     current: str = ""
     new: str = ""
+
+
+class LoginChangeIn(BaseModel):
+    which: Literal["smb", "mqtt"]
+    username: str = Field("", max_length=256)
+    password: str = Field("", max_length=256)      # vacía = la que está guardada
 
 
 class AuthUrlIn(BaseModel):
@@ -257,7 +264,8 @@ def set_password(body: PasswordIn, request: Request) -> dict:
     """
     svc = service()
     if svc.cfg.auth_required and not verify_password(body.current, svc.cfg.password_hash):
-        raise HTTPException(401, tr("la contraseña actual no es correcta"))
+        # 401 no: para el panel significa que la sesión caducó.
+        raise HTTPException(403, tr("la contraseña actual no es correcta"))
     if body.new and len(body.new) < 6:
         raise HTTPException(400, tr("usa al menos seis caracteres"))
 
@@ -677,7 +685,10 @@ def _config_out(cfg) -> dict:
         "frigate_root": cfg.settings.frigate_root,
         "smb_host": cfg.smb.host,
         "smb_share": cfg.smb.share,
+        "smb_user": cfg.smb.username,
         "mqtt_host": cfg.mqtt.host,
+        "mqtt_user": cfg.mqtt.username,
+        "password_set": cfg.auth_required,
         "mqtt_topic": cfg.mqtt.topic,
         "filter": {
             "enabled": cfg.video_filter.enabled,
@@ -732,11 +743,7 @@ def put_config(body: ConfigIn) -> dict:
     if body.language:
         raw["language"] = body.language
 
-    tmp = ruta + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(raw, f, indent=2, ensure_ascii=False)
-    os.chmod(tmp, 0o600)          # lleva credenciales
-    os.replace(tmp, ruta)
+    cfgmod.write(raw, ruta)
 
     # Aplicar en caliente, sin reiniciar el servicio ni perder la cola.
     cfg = svc.cfg
@@ -761,6 +768,20 @@ def put_config(body: ConfigIn) -> dict:
     nuevo = body.filter.to_filter()
     cfg.video_filter.__dict__.update(nuevo.__dict__)
     return _config_out(cfg)
+
+
+@app.put("/api/connection")
+def put_connection(body: LoginChangeIn) -> dict:
+    """Usuario y contraseña de la carpeta de Frigate o de MQTT, probados antes."""
+    svc = service()
+    usuario = body.username.strip()
+    if body.which == "smb" and not usuario:
+        raise HTTPException(400, tr("falta el usuario"))
+    try:
+        svc.set_login(body.which, usuario, body.password, _state["config_path"])
+    except (SmbError, MqttError) as e:
+        raise HTTPException(400, tr("no se guardó nada: {0}", e))
+    return _config_out(svc.cfg)
 
 
 # -- recuperar lo que falta ------------------------------------------------
