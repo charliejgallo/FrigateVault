@@ -22,6 +22,7 @@ from __future__ import annotations
 import time
 from dataclasses import asdict, dataclass, field
 
+from .cloud import TITLES
 from .i18n import N_, tr
 
 OK = "ok"
@@ -33,7 +34,7 @@ HORA = 3600.0
 # Un corte de unos segundos se arregla solo y no merece encender nada: MQTT se
 # reconecta en segundos y el share se despereza al primer intento.
 GRACE = 5 * MINUTO
-GRACE_DROPBOX = 15 * MINUTO      # sale a internet: parpadea más
+GRACE_CLOUD = 15 * MINUTO      # sale a internet: parpadea más
 QUIET_HOURS = 3.0                # en 107 días solo hubo seis silencios mayores
 MIN_UPTIME_QUIET = 30 * MINUTO
 MIN_FREE = 0.05                  # del disco de verdad, no del tope configurado
@@ -110,7 +111,8 @@ def _infrastructure(st: dict, now: float) -> list[Issue]:
     m = st.get("mqtt") or {}
     share = st.get("share") or {}
     nas = st.get("nas") or {}
-    d = st.get("dropbox") or {}
+    d = st.get("cloud") or {}
+    nube = d.get("title") or TITLES["dropbox"]
     c = st.get("counters") or {}
     out: list[Issue] = []
 
@@ -165,27 +167,28 @@ def _infrastructure(st: dict, now: float) -> list[Issue]:
                          tr("La purga no consigue borrar"),
                          tr("El archivo seguirá creciendo: {0}", purga['errors'][0])))
 
-    # -- Dropbox
+    # -- la nube. Las claves dicen «dropbox» desde el principio y así se quedan:
+    # con otras, un aviso ya enviado a Home Assistant no se retiraría nunca.
     if d.get("needs_authorization"):
-        out.append(Issue("dropbox_auth", PROBLEM, tr("Dropbox necesita autorización"),
-                         tr("Dropbox necesita autorización"),
+        out.append(Issue("dropbox_auth", PROBLEM, tr("{0} necesita autorización", nube),
+                         tr("{0} necesita autorización", nube),
                          d.get("last_error") or tr("La copia fuera de casa está parada.")))
     if d.get("full_since"):
-        out.append(Issue("dropbox_lleno", PROBLEM, tr("Dropbox está lleno"),
-                         tr("No queda espacio en Dropbox"),
+        out.append(Issue("dropbox_lleno", PROBLEM, tr("{0} está lleno", nube),
+                         tr("No queda espacio en {0}", nube),
                          tr("La cola espera intacta; libera espacio o baja la retención.")))
     # Sin nada esperando, un corte viejo no dice nada: nadie lo ha vuelto a probar.
-    if d.get("pending") and caido(d.get("down_since"), GRACE_DROPBOX):
-        out.append(Issue("dropbox_red", PROBLEM, tr("Dropbox no responde"),
-                         tr("Dropbox no responde"),
+    if d.get("pending") and caido(d.get("down_since"), GRACE_CLOUD):
+        out.append(Issue("dropbox_red", PROBLEM, tr("{0} no responde", nube),
+                         tr("{0} no responde", nube),
                          tr("Hace {0} que no se consigue subir nada. La cola espera "
                             "intacta.",
                             _hace(now - d['down_since']))))
     cola = d.get("queue_growth") or {}
     if (d.get("pending") or 0) > QUEUE_ALARM and cola.get("growing"):
         out.append(Issue("dropbox_cola", PROBLEM,
-                         tr("la cola de Dropbox crece ({0})", d['pending']),
-                         tr("La cola de Dropbox crece"),
+                         tr("la cola de {0} crece ({1})", nube, d['pending']),
+                         tr("La cola de {0} crece", nube),
                          tr("Hay {0} ficheros esperando y hace una hora había {1}: entran "
                             "más de los que salen.",
                             d['pending'], cola.get('before', 0))))
@@ -243,7 +246,7 @@ def _videos_perdidos(st: dict, th: Thresholds) -> list[Issue]:
     u = f.get("latest") or {}
     if n == 1 and u:
         cuando = time.strftime(tr("%d/%m %H:%M"), time.localtime(u.get("event_time") or 0))
-        destino = "Dropbox" if u.get("dest") == "dropbox" else "NAS"
+        destino = TITLES.get(u.get("dest"), "NAS")
         corto += f" ({destino}): {u.get('camera')}, {cuando}"
     return [Issue("videos_fallidos", WARNING, corto, tr("{0} sin sincronizar", _videos(n)),
                   tr("Agotaron los reintentos; el resto funciona. {0}", resto))]

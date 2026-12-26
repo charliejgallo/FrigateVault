@@ -2,6 +2,15 @@
 
 The section of each version is published as its release notes.
 
+## 1.2.0
+
+- The upload queue no longer depends on Dropbox, as groundwork for other cloud services.
+  Nothing changes for existing installations: same settings, same Home Assistant entities.
+- Reviewed videos can be removed from the list of videos not synced. They still count
+  as not synced in the database, but are no longer shown.
+- The error of a reviewed video is folded.
+- The hours under the charts line up with their bars.
+
 ## 1.1.0
 
 - The usernames and passwords of Frigate's folder and of MQTT can be changed from the

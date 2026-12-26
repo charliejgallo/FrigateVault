@@ -57,9 +57,12 @@ CREATE TABLE IF NOT EXISTS files (
     gap_seconds  REAL NOT NULL DEFAULT 0,       -- cuánto falta en total
     nas_state    TEXT NOT NULL DEFAULT 'pending',
     nas_at       REAL,
+    -- `dbx_*` es la copia en la nube, sea la que sea: se llaman así porque la
+    -- primera fue Dropbox, y renombrarlas impediría volver a una versión anterior.
     dbx_state    TEXT NOT NULL DEFAULT 'pending',
     dbx_at       REAL,
     dbx_path     TEXT,
+    cloud        TEXT NOT NULL DEFAULT 'dropbox', -- en qué servicio está esa copia
     attempts     INTEGER NOT NULL DEFAULT 0,
     last_error   TEXT
 );
@@ -87,7 +90,7 @@ CREATE TABLE IF NOT EXISTS state (
 -- aunque se reintente, y permite darlo por revisado SIN darlo por sincronizado.
 CREATE TABLE IF NOT EXISTS failures (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    dest         TEXT NOT NULL,                 -- nas | dropbox
+    dest         TEXT NOT NULL,                 -- nas | el servicio de nube
     event_id     TEXT NOT NULL,
     name         TEXT NOT NULL DEFAULT '',      -- rel_path; vacío si no llegó al NAS
     camera       TEXT,
@@ -100,7 +103,7 @@ CREATE TABLE IF NOT EXISTS failures (
     retry_at     REAL,                          -- devuelto a la cola, a la espera
     reviewed_at  REAL,
     resolved_at  REAL,                          -- ya no cuenta…
-    outcome      TEXT,                          -- …por esto: synced | expired
+    outcome      TEXT,                          -- …por esto: synced | expired | dismissed
     UNIQUE (dest, event_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_failures_open ON failures(first_at)
@@ -118,7 +121,7 @@ CREATE INDEX IF NOT EXISTS idx_metrics ON metrics(name, ts);
 PENDING, WORKING, STORED, PURGED, FAILED, SKIPPED = (
     "pending", "working", "stored", "purged", "failed", "skipped")
 
-# Destinos de la tabla de fallidos.
+# Destinos de la tabla de fallidos: el NAS, o el servicio de nube que tocara.
 NAS, DROPBOX = "nas", "dropbox"
 
 MAX_ATTEMPTS = 5
@@ -172,7 +175,8 @@ class Store:
                 self.conn.execute(f"ALTER TABLE events ADD COLUMN {nombre} {tipo}")
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(files)")}
         for nombre, tipo in (("gap_seconds", "REAL NOT NULL DEFAULT 0"),
-                             ("next_try_at", "REAL")):
+                             ("next_try_at", "REAL"),
+                             ("cloud", "TEXT NOT NULL DEFAULT 'dropbox'")):
             if nombre not in cols:
                 self.conn.execute(f"ALTER TABLE files ADD COLUMN {nombre} {tipo}")
 
@@ -207,8 +211,11 @@ class Store:
             "        f.last_error, COALESCE(f.nas_at, f.event_time),"
             "        COALESCE(f.nas_at, f.event_time)"
             "   FROM files f LEFT JOIN events e ON e.event_id = f.event_id"
-            "  WHERE f.nas_state = ? AND f.dbx_state = ? AND f.attempts >= ?",
-            (DROPBOX, STORED, PENDING, MAX_ATTEMPTS))
+            "  WHERE f.nas_state = ? AND f.dbx_state = ? AND f.attempts >= ?"
+            # Si ya está apuntado a otro servicio, no se apunta también a este.
+            "    AND NOT EXISTS (SELECT 1 FROM failures x WHERE x.dest <> ?"
+            "                     AND x.event_id = f.event_id AND x.name = f.rel_path)",
+            (DROPBOX, STORED, PENDING, MAX_ATTEMPTS, NAS))
 
     def close(self) -> None:
         self.conn.close()
@@ -394,12 +401,15 @@ class Store:
              (error or "")[:500], now, now))
 
     def resolve_failure(self, dest: str, event_id: str, name: str = "") -> bool:
-        """Terminó sincronizando: deja de contar por sí solo."""
+        """Terminó sincronizando: deja de contar por sí solo.
+
+        Si llegó a una nube, da igual en cuál había fallado: la copia ya existe.
+        """
         with self._lock:
             cur = self.conn.execute(
                 "UPDATE failures SET resolved_at=?, outcome='synced', retry_at=NULL"
-                " WHERE dest=? AND event_id=? AND name=? AND resolved_at IS NULL",
-                (time.time(), dest, event_id, name))
+                " WHERE (dest = ?) = ? AND event_id=? AND name=? AND resolved_at IS NULL",
+                (time.time(), NAS, dest == NAS, event_id, name))
         return cur.rowcount > 0
 
     def list_failures(self, *, limit: int = 200) -> list[dict]:
@@ -452,7 +462,8 @@ class Store:
             f"{sql} AND id IN ({','.join('?' * len(ids))})", [int(i) for i in ids]).fetchall()
 
     def retry_failures(self, ids: list[int] | None = None, *, dest: str = "") -> int:
-        """Devuelve a la cola estos fallidos, o todos los no revisados.
+        """Devuelve a la cola estos fallidos, o todos los no revisados. Con `dest`,
+        solo los del NAS (`NAS`) o los de la nube (cualquier otro).
 
         Siguen en la lista hasta que sincronicen: pulsar «reintentar» no es
         haberlo conseguido. Y no se borra el último error, que es la única pista
@@ -462,7 +473,7 @@ class Store:
         with self._lock:
             extra = "" if ids is not None else " AND reviewed_at IS NULL"
             filas = [r for r in self._open_failures(ids, extra)
-                     if not dest or r["dest"] == dest]
+                     if not dest or (r["dest"] == NAS) == (dest == NAS)]
             for r in filas:
                 if r["dest"] == NAS:
                     self.conn.execute(
@@ -488,6 +499,20 @@ class Store:
                                   (time.time() if reviewed else None, r["id"]))
         return len(filas)
 
+    def dismiss_failures(self, ids: list[int] | None = None) -> int:
+        """Quita de la lista los **revisados**. Sin revisar no se puede.
+
+        No los da por sincronizados: el registro queda, con su error, y el suceso
+        sigue sin procesar. Solo dejan de mostrarse y de contar.
+        """
+        with self._lock:
+            filas = self._open_failures(ids, " AND reviewed_at IS NOT NULL")
+            for r in filas:
+                self.conn.execute(
+                    "UPDATE failures SET resolved_at=?, outcome='dismissed' WHERE id=?",
+                    (time.time(), r["id"]))
+        return len(filas)
+
     def expire_failures(self, cutoff: float) -> int:
         """Cierra los **revisados** que ya habrían vencido por retención.
 
@@ -501,11 +526,11 @@ class Store:
         return cur.rowcount
 
     def _protected_names(self) -> set[str]:
-        """Ficheros que la purga no debe tocar: no están en Dropbox y nadie lo sabe
+        """Ficheros que la purga no debe tocar: no están en la nube y nadie lo sabe
         todavía, así que la del NAS es la única copia que queda."""
         return {r["name"] for r in self.conn.execute(
-            "SELECT name FROM failures WHERE dest=? AND resolved_at IS NULL"
-            " AND reviewed_at IS NULL", (DROPBOX,))}
+            "SELECT name FROM failures WHERE dest <> ? AND resolved_at IS NULL"
+            " AND reviewed_at IS NULL", (NAS,))}
 
     # -- ficheros ----------------------------------------------------------
 
@@ -566,7 +591,7 @@ class Store:
             self.conn.execute("UPDATE files SET nas_state=?, nas_at=? WHERE id=?",
                               (PURGED, time.time(), file_id))
 
-    # -- Dropbox -----------------------------------------------------------
+    # -- la nube -----------------------------------------------------------
 
     def files_pending_upload(self, limit: int = 50, *,
                              max_attempts: int = MAX_ATTEMPTS) -> list[FileRow]:
@@ -575,7 +600,7 @@ class Store:
         Es una copia de seguridad fuera de casa: si hay atasco, lo que más urge
         resguardar es lo que acaba de pasar —lo que alguien querría ver mañana si
         se llevan el NAS—, no lo de hace una semana, que ya lleva días a salvo en
-        el NAS y está a punto de vencer en Dropbox igualmente. Lo viejo espera; si
+        el NAS y está a punto de vencer en la nube igualmente. Lo viejo espera; si
         vence antes de que le toque, `_upload_one` lo salta en vez de subirlo para
         borrarlo.
 
@@ -600,17 +625,18 @@ class Store:
                 (MAX_ATTEMPTS, MAX_ATTEMPTS, STORED, PENDING)).fetchone()
         return int(r["pend"] or 0), int(r["atas"] or 0)
 
-    def mark_uploaded(self, file_id: int, dbx_path: str) -> None:
+    def mark_uploaded(self, file_id: int, path: str, cloud: str = DROPBOX) -> None:
         with self._lock:
             self.conn.execute(
-                "UPDATE files SET dbx_state=?, dbx_at=?, dbx_path=?, last_error=NULL"
-                " WHERE id=?", (STORED, time.time(), dbx_path, file_id))
+                "UPDATE files SET dbx_state=?, dbx_at=?, dbx_path=?, cloud=?,"
+                " last_error=NULL WHERE id=?",
+                (STORED, time.time(), path, cloud, file_id))
             r = self.conn.execute("SELECT event_id, rel_path FROM files WHERE id=?",
                                   (file_id,)).fetchone()
             if r:
-                self.resolve_failure(DROPBOX, r["event_id"], r["rel_path"])
+                self.resolve_failure(cloud, r["event_id"], r["rel_path"])
 
-    def mark_upload_failed(self, file_id: int, error: str) -> bool:
+    def mark_upload_failed(self, file_id: int, error: str, cloud: str = DROPBOX) -> bool:
         """Cuenta un intento. Al agotarlos sale de la cola y entra en la lista de
         fallidos; el fichero del NAS se queda donde está. Devuelve si se agotó."""
         now = time.time()
@@ -627,7 +653,7 @@ class Store:
                 (hechos, error[:500], now + self.BACKOFF_FILE * 2 ** (hechos - 1), file_id))
             if hechos < MAX_ATTEMPTS:
                 return False
-            self._record_failure(DROPBOX, r["event_id"], r["rel_path"], r["camera"],
+            self._record_failure(cloud, r["event_id"], r["rel_path"], r["camera"],
                                  r["label"], r["event_time"], hechos, error, now)
         return True
 
@@ -636,30 +662,31 @@ class Store:
             self.conn.execute(
                 "UPDATE files SET dbx_state=?, dbx_at=?, last_error=? WHERE id=?",
                 (SKIPPED, time.time(), reason[:500], file_id))
-            # Si venía de un reintento a mano, sigue sin estar en Dropbox: se dice
+            # Si venía de un reintento a mano, sigue sin estar en la nube: se dice
             # por qué, en vez de dejarlo «reintentando» para siempre.
             self.conn.execute(
                 "UPDATE failures SET error=?, retry_at=NULL, failed_at=?"
-                " WHERE dest=? AND resolved_at IS NULL"
+                " WHERE dest <> ? AND resolved_at IS NULL"
                 "   AND name=(SELECT rel_path FROM files WHERE id=?)",
-                (f"no se subió: {reason}"[:500], time.time(), DROPBOX, file_id))
+                (f"no se subió: {reason}"[:500], time.time(), NAS, file_id))
 
-    def files_in_dropbox_older_than(self, cutoff: float, *, limit: int = 0) -> list[FileRow]:
+    def files_in_cloud_older_than(self, cutoff: float, cloud: str = DROPBOX, *,
+                                  limit: int = 0) -> list[FileRow]:
         with self._lock:
             rows = self.conn.execute(
                 "SELECT id,event_id,kind,rel_path,size,event_time,nas_state,dbx_state"
-                " FROM files WHERE dbx_state=? AND event_time < ? ORDER BY event_time"
-                " LIMIT ?",
-                (STORED, cutoff, limit or -1)).fetchall()
+                " FROM files WHERE dbx_state=? AND event_time < ? AND cloud=?"
+                " ORDER BY event_time LIMIT ?",
+                (STORED, cutoff, cloud, limit or -1)).fetchall()
         return [FileRow(**dict(r)) for r in rows]
 
-    def dropbox_path(self, file_id: int) -> str | None:
+    def cloud_path(self, file_id: int) -> str | None:
         with self._lock:
             r = self.conn.execute("SELECT dbx_path FROM files WHERE id=?",
                                   (file_id,)).fetchone()
         return r["dbx_path"] if r else None
 
-    def mark_dbx_purged(self, file_ids: list[int]) -> None:
+    def mark_cloud_purged(self, file_ids: list[int]) -> None:
         now = time.time()
         with self._lock:
             self.conn.execute("BEGIN")
@@ -698,11 +725,11 @@ class Store:
                                   (event_id,)).fetchone()
         return bool(r and r["starred"])
 
-    def dropbox_totals(self) -> dict:
+    def cloud_totals(self, cloud: str = DROPBOX) -> dict:
         with self._lock:
             r = self.conn.execute(
                 "SELECT COUNT(*) n, COALESCE(SUM(size),0) bytes, MIN(event_time) oldest"
-                "  FROM files WHERE dbx_state=?", (STORED,)).fetchone()
+                "  FROM files WHERE dbx_state=? AND cloud=?", (STORED, cloud)).fetchone()
         return {"files": r["n"], "bytes": r["bytes"], "oldest": r["oldest"]}
 
     def has_purged(self) -> bool:

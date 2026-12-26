@@ -22,6 +22,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from frigatevault import api
+from frigatevault.cloud import CloudClient
 from frigatevault.config import Config
 from frigatevault.dropbox import (DropboxAuthError, DropboxError, DropboxFull,
                                   DropboxNetworkError, Tokens)
@@ -75,7 +76,8 @@ class ShareFalso:
         return os.path.getsize(local)
 
 
-class DropboxFalso:
+class DropboxFalso(CloudClient):
+    kind = "dropbox"
     configured = True
 
     def __init__(self):
@@ -88,8 +90,6 @@ class DropboxFalso:
             if trozo in remoto:
                 raise e
         self.subidos.append(remoto)
-
-    MAX_LOTE = 1000
 
     def delete_start(self, rutas):
         return "", ["" for _ in rutas]
@@ -134,7 +134,7 @@ class Caso(unittest.TestCase):
             dropbox_tokens_path=os.path.join(self.dir, "tokens.json"), **kw)
         svc = Service(cfg)
         svc.smb = svc.pipeline.smb = ShareFalso(self.share)
-        svc.dropbox = svc.dbx.client = DropboxFalso()
+        svc.dropbox = svc.cloud.client = DropboxFalso()
         svc.store.BACKOFF_EVENT = svc.store.BACKOFF_FILE = 0.0
         svc.started_at = time.time() - 10 * HORA
         svc.listener = mock.Mock(messages=1, events=1, last_message=time.time(),
@@ -170,8 +170,8 @@ class Caso(unittest.TestCase):
 
     def agotar_subidas(self, veces=5):
         for _ in range(veces):
-            self.svc.dbx.paused_until = 0.0
-            self.svc.dbx.upload_batch()
+            self.svc.cloud.paused_until = 0.0
+            self.svc.cloud.upload_batch()
 
     def fallan(self, n):
         self.svc.smb.rechaza.add("Mala")
@@ -223,6 +223,27 @@ class TestUnVideoRechazado(Caso):
         self.assertEqual((f["dest"], f["attempts"], f["name"]), ("nas", 5, ""))
         self.assertIn("acceso denegado", f["error"])
         self.assertEqual(self.svc.store.retryable_events(), [])
+
+    def test_quitar_de_la_lista(self):
+        """Solo lo revisado, sin darlo por sincronizado y sin que vuelva al reiniciar."""
+        self.agotar(self.grabar(), 1)
+        self.fallan(2)
+        st = self.svc.store
+        a, b = [f["id"] for f in st.list_failures()]
+        self.assertEqual(st.dismiss_failures([a]), 0)          # sin revisar no se puede
+        st.review_failures([a])
+        self.assertEqual(st.dismiss_failures(), 1)
+        self.assertEqual([f["id"] for f in st.list_failures()], [b])
+        self.assertEqual(st.failure_stats()["total"], 1)
+        fila = st.conn.execute("SELECT outcome,error,event_id FROM failures WHERE id=?",
+                               (a,)).fetchone()
+        self.assertEqual(fila["outcome"], "dismissed")
+        self.assertIn("acceso denegado", fila["error"])
+        self.assertIsNone(st.conn.execute(
+            "SELECT processed_at FROM events WHERE event_id=?",
+            (fila["event_id"],)).fetchone()["processed_at"])
+        self.reiniciar()
+        self.assertEqual([f["id"] for f in self.svc.store.list_failures()], [b])
 
     def test_antes_de_agotar_los_intentos_no_se_dice_nada(self):
         self.svc.smb.rechaza.add("Mala")
@@ -362,7 +383,7 @@ class TestCaidas(Caso):
         self.agotar_subidas(12)
         self.assertEqual(self.svc.store.count_pending_upload(), (1, 0))
         self.assertEstado("ok", "OFF")
-        self.svc.dbx.down_since -= 16 * 60
+        self.svc.cloud.down_since -= 16 * 60
         self.assertEstado("problema", "ON", "Dropbox no responde")
         self.svc.dropbox.fallos.clear()
         self.agotar_subidas(1)
@@ -386,7 +407,7 @@ class TestCaidas(Caso):
             q = QueueGrowth()
             for t, n in muestras:
                 q.add(n, now=t)
-            return evaluate(base | {"dropbox": {"pending": muestras[-1][1],
+            return evaluate(base | {"cloud": {"pending": muestras[-1][1],
                                                 "queue_growth": q.as_dict()}}).state
         self.assertEqual(con((0, 100), (1800, 300), (3700, 500)), "problema")
         self.assertEqual(con((0, 900), (1800, 700), (3700, 500)), "ok", "está bajando")

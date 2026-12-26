@@ -271,7 +271,7 @@ class TestDisco(Base):
         self.desmontar()
         with self.assertRaises(OSError):
             self.svc.run_purge(dry_run=False)
-        r = self.svc.dbx.upload_batch()
+        r = self.svc.cloud.upload_batch()
         self.assertEqual((r.uploaded, r.skipped), (0, 0))
         self.assertEqual(self.svc.store.count_pending_upload()[0], 1)
 

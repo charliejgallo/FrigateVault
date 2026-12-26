@@ -88,6 +88,7 @@ function barras(puntos, opts = {}) {
     const d = new Date(puntos[i].t * 1000);
     const sp = document.createElement('span');
     sp.textContent = d.getHours().toString().padStart(2, '0') + ':00';
+    sp.style.left = `${(100 * (i + 0.5) / n).toFixed(2)}%`;      // debajo de su barra
     eje.appendChild(sp);
   }
   cont.appendChild(eje);

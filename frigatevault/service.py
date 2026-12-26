@@ -22,7 +22,7 @@ from . import db as dbm
 from .config import Config
 from .disk_mark import DiskMark
 from .dropbox import DropboxClient, TokenStore
-from .dropbox_sync import DropboxSync
+from .cloud_sync import CloudSync
 from . import report as reportmod
 from . import health as healthmod
 from .alerts import AlertEngine
@@ -75,7 +75,7 @@ class Service:
         self.counters = Counters()
         self.started_at = 0.0
         self._stop = threading.Event()
-        self.dropbox_purge_now = threading.Event()      # pedida desde el panel
+        self.cloud_purge_now = threading.Event()      # pedida desde el panel
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
         self._queue: queue.PriorityQueue = queue.PriorityQueue(maxsize=queue_size)
@@ -108,12 +108,12 @@ class Service:
         self.queue_growth = QueueGrowth()
 
         self.dropbox = DropboxClient(TokenStore(cfg.dropbox_tokens_path))
-        self.dbx = DropboxSync(self.store, self.dropbox,
+        self.cloud = CloudSync(self.store, self.dropbox,
                                archive_dir=cfg.settings.archive_dir,
-                               remote_root=cfg.dropbox_remote_root,
-                               retention_days=cfg.retention_days_dropbox,
-                               workers=cfg.dropbox_workers)
-        self.dbx.archive_ok = self.disk.ok
+                               remote_root=cfg.cloud_remote_root,
+                               retention_days=cfg.retention_days_cloud,
+                               workers=cfg.cloud_workers)
+        self.cloud.archive_ok = self.disk.ok
         self.last_upload: dict = {}
         self.pkce_verifier: str = ""
         self.ha: HaDiscovery | None = None
@@ -141,8 +141,8 @@ class Service:
             t = threading.Thread(target=self._work, name=f"worker-{i}", daemon=True)
             t.start()
             self._threads.append(t)
-        if self.cfg.dropbox_enabled:
-            t = threading.Thread(target=self._dropbox_loop, name="dropbox", daemon=True)
+        if self.cfg.cloud_enabled:
+            t = threading.Thread(target=self._cloud_loop, name="cloud", daemon=True)
             t.start()
             self._threads.append(t)
         t = threading.Thread(target=self._retry_loop, name="retry", daemon=True)
@@ -339,9 +339,9 @@ class Service:
                     self._inflight.discard(ev.event_id)
                 self._queue.task_done()
 
-    # -- Dropbox -----------------------------------------------------------
+    # -- la nube -----------------------------------------------------------
 
-    def _dropbox_loop(self, interval: float = 30.0) -> None:
+    def _cloud_loop(self, interval: float = 30.0) -> None:
         """Sube en tandas y purga de vez en cuando.
 
         En hilo aparte del archivado: una subida lenta no debe retrasar el
@@ -355,44 +355,45 @@ class Service:
         proxima_purga = 0.0
         while not self._stop.is_set():
             borrando = False
-            if not self.dropbox.configured:
+            if not self.cloud.client.configured:
                 if self._stop.wait(interval):
                     break
                 continue
             try:
-                self.dbx.retention_days = self.cfg.retention_days_dropbox
-                r = self.dbx.upload_batch(limit=self.cfg.dropbox_batch)
+                self.cloud.retention_days = self.cfg.retention_days_cloud
+                r = self.cloud.upload_batch(limit=self.cfg.cloud_batch)
                 if r.uploaded or r.failed or r.skipped:
                     self.last_upload = {
                         "at": time.time(), "uploaded": r.uploaded, "bytes": r.bytes,
                         "skipped": r.skipped, "failed": r.failed,
                     }
-                # Por lotes y sin esperarlos: Dropbox tarda minutos en borrar
+                # Por lotes y sin esperarlos: la nube puede tardar minutos en borrar
                 # mil ficheros, y lo recién grabado no tiene por qué esperar.
-                pedida = self.dropbox_purge_now.is_set()
+                pedida = self.cloud_purge_now.is_set()
                 if ((pedida or time.time() >= proxima_purga) and not r.paused_until
                         and (pedida or not self.cfg.settings.dry_run)):
-                    p = self.dbx.purge_step()
+                    p = self.cloud.purge_step()
                     if p.deleted:
-                        log.info("Dropbox: %d vencidos borrados%s", p.deleted,
+                        log.info("%s: %d vencidos borrados%s", self.cloud.client.title, p.deleted,
                                  ", quedan más" if p.more else "")
                     if p.errors:
-                        log.warning("Dropbox: %d sin borrar: %s", len(p.errors), p.errors[0])
+                        log.warning("%s: %d sin borrar: %s", self.cloud.client.title,
+                                    len(p.errors), p.errors[0])
                     if p.more:
                         continue
                     borrando = p.running
                     if not borrando:
-                        self.dropbox_purge_now.clear()
+                        self.cloud_purge_now.clear()
                         proxima_purga = time.time() + (60 if p.busy else 600 if p.errors
                                                        else 3600)
 
-                # Encadenar tandas mientras haya trabajo y Dropbox no pida calma.
+                # Encadenar tandas mientras haya trabajo y la nube no pida calma.
                 hizo_algo = r.uploaded or r.skipped
                 pendientes, _ = self.store.count_pending_upload()
                 if hizo_algo and pendientes and not r.paused_until:
                     continue
             except Exception:  # noqa: BLE001
-                log.exception("fallo en el ciclo de Dropbox")
+                log.exception("fallo en el ciclo de la nube")
             if self._stop.wait(min(interval, 10.0) if borrando else interval):
                 break
 
@@ -591,11 +592,11 @@ class Service:
             "rejected": lis.rejected if lis else "",
             "frigate_offline_since": lis.frigate_offline_since if lis else None,
         }
-        dbx = (self.dbx.status(fast=fast) if self.cfg.dropbox_enabled
-               else {"configured": False})
-        if self.cfg.dropbox_enabled:
-            self.queue_growth.add(dbx.get("pending") or 0)
-            dbx["queue_growth"] = self.queue_growth.as_dict()
+        nube = (self.cloud.status(fast=fast) if self.cfg.cloud_enabled
+                else {"configured": False})
+        if self.cfg.cloud_enabled:
+            self.queue_growth.add(nube.get("pending") or 0)
+            nube["queue_growth"] = self.queue_growth.as_dict()
         th = self.cfg.health
         st = {
             "uptime": time.time() - self.started_at if self.started_at else 0.0,
@@ -617,7 +618,7 @@ class Service:
             "alerts": self.alerts.current,
             "last_purge": self.last_purge,
             "last_upload": self.last_upload,
-            "dropbox": dbx,
+            "cloud": nube,
         }
         st["health"] = healthmod.evaluate(st, th).as_dict()
         return st

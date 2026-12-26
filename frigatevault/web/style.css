@@ -96,9 +96,10 @@ pre { background: var(--chip); padding: 10px; border-radius: 7px; overflow-x: au
 .chart { width: 100%; }
 .chart-svg { width: 100%; display: block; }
 .chart-axis {
-  display: flex; justify-content: space-between; margin-top: 5px;
+  position: relative; height: 16px; margin-top: 5px;
   color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums;
 }
+.chart-axis span { position: absolute; transform: translateX(-50%); }
 .stack {
   display: flex; width: 100%; border-radius: 4px; overflow: hidden;
   background: var(--chip); margin-top: 8px;

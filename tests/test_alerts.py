@@ -21,7 +21,7 @@ def estado(**kw):
     base = {
         "counters": {"dropped": 0, "errors": 0, "last_event_at": AHORA - 60},
         "mqtt": {"connected": True, "events": 100},
-        "dropbox": {}, "failures": {}, "uptime": 10 * HORA,
+        "cloud": {}, "failures": {}, "uptime": 10 * HORA,
         "last_archived_at": AHORA - 60,
     }
     for k, v in kw.items():
@@ -73,7 +73,7 @@ class TestCriterio(unittest.TestCase):
         self.assertNotIn("purga_cerca", self.claves(fc=prevision(days=60)))
 
     def test_dropbox_sin_autorizar(self):
-        self.assertIn("dropbox_auth", self.claves(estado(dropbox={"needs_authorization": True})))
+        self.assertIn("dropbox_auth", self.claves(estado(cloud={"needs_authorization": True})))
 
     def test_videos_fallidos(self):
         self.assertIn("videos_fallidos", self.claves(estado(failures={"unreviewed": 2})))

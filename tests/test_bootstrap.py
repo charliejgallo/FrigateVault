@@ -103,7 +103,7 @@ class TestBootstrap(unittest.TestCase):
             cfgmod.bootstrap(self.path)
         cfg = cfgmod.load(self.path)
         self.assertEqual(cfg.retention_days_nas, 60)
-        self.assertEqual(cfg.retention_days_dropbox, 14)
+        self.assertEqual(cfg.retention_days_cloud, 14)
         self.assertEqual(cfg.validate(), [])
 
     def test_una_retencion_imposible_se_detecta(self):

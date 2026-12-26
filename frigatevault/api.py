@@ -30,6 +30,7 @@ from . import backup
 from . import browse as browsemod
 from . import i18n
 from . import media as mediamod
+from .cloud import TITLES
 from .dropbox import DropboxAuthError, DropboxError, authorize_url, pkce_pair
 from .filters import VideoFilter
 from .frigate_db import FrigateDbError
@@ -526,7 +527,9 @@ def events_retry() -> dict:
 def failures(limit: int = Query(200, ge=1, le=1000)) -> dict:
     """Lo que no se pudo sincronizar tras agotar los reintentos."""
     svc = service()
-    return {"items": svc.store.list_failures(limit=limit),
+    items = [f | {"dest_title": TITLES.get(f["dest"], "NAS")}
+             for f in svc.store.list_failures(limit=limit)]
+    return {"items": items,
             "stats": svc.store.failure_stats(
                 burst_window=svc.cfg.health.burst_minutes * 60)}
 
@@ -545,6 +548,15 @@ def failures_review(body: ReviewIn) -> dict:
     """Los da por vistos: apaga la advertencia, no los da por sincronizados."""
     svc = service()
     n = svc.store.review_failures(body.ids, reviewed=body.reviewed)
+    svc.tick()
+    return {"changed": n}
+
+
+@app.post("/api/failures/dismiss")
+def failures_dismiss(body: FailuresIn) -> dict:
+    """Quita de la lista los revisados, sin darlos por sincronizados."""
+    svc = service()
+    n = svc.store.dismiss_failures(body.ids)
     svc.tick()
     return {"changed": n}
 
@@ -671,7 +683,7 @@ def _config_out(cfg) -> dict:
     """La configuración tal como la ve el panel. Sin contraseñas."""
     return {
         "retention_days_nas": cfg.retention_days_nas,
-        "retention_days_dropbox": cfg.retention_days_dropbox,
+        "retention_days_dropbox": cfg.retention_days_cloud,
         "max_bytes_nas": cfg.max_bytes_nas,
         "pre_padding": cfg.settings.pre_padding,
         "post_padding": cfg.settings.post_padding,
@@ -758,7 +770,7 @@ def put_config(body: ConfigIn) -> dict:
         if svc.ha:
             svc.ha.announced = False       # vuelve a anunciar los nombres
     cfg.retention_days_nas = body.retention_days_nas
-    cfg.retention_days_dropbox = body.retention_days_dropbox
+    cfg.retention_days_cloud = body.retention_days_dropbox
     cfg.max_bytes_nas = body.max_bytes_nas
     cfg.settings.pre_padding = body.pre_padding
     cfg.settings.post_padding = body.post_padding
@@ -859,9 +871,9 @@ def reconcile() -> dict:
 @app.get("/api/dropbox/status")
 def dropbox_status() -> dict:
     svc = service()
-    st = svc.dbx.status()
+    st = svc.cloud.status()
     st["last_upload"] = svc.last_upload
-    st["enabled"] = svc.cfg.dropbox_enabled
+    st["enabled"] = svc.cfg.cloud_enabled
     st["app_key_configured"] = bool(svc.cfg.dropbox_app_key or svc.dropbox.tokens.app_key)
     return st
 
@@ -896,8 +908,8 @@ def dropbox_authorize(body: AuthCodeIn) -> dict:
         svc.dropbox.store.save(svc.dropbox.tokens)
     except DropboxError:
         pass
-    svc.dbx.needs_authorization = False
-    return svc.dbx.status()
+    svc.cloud.needs_authorization = False
+    return svc.cloud.status()
 
 
 @app.post("/api/dropbox/forget")
@@ -921,8 +933,8 @@ def dropbox_upload_now() -> dict:
     svc = service()
     if not svc.dropbox.configured:
         raise HTTPException(400, tr("Dropbox no está autorizado"))
-    svc.dbx.retention_days = svc.cfg.retention_days_dropbox
-    r = svc.dbx.upload_batch(limit=25)
+    svc.cloud.retention_days = svc.cfg.retention_days_cloud
+    r = svc.cloud.upload_batch(limit=25)
     return {"uploaded": r.uploaded, "bytes": r.bytes, "skipped": r.skipped,
             "failed": r.failed, "errors": r.errors[:5],
             "paused_until": r.paused_until}
@@ -931,12 +943,12 @@ def dropbox_upload_now() -> dict:
 @app.post("/api/dropbox/purge")
 def dropbox_purge(body: PurgeIn) -> dict:
     svc = service()
-    svc.dbx.retention_days = svc.cfg.retention_days_dropbox
+    svc.cloud.retention_days = svc.cfg.retention_days_cloud
     # Borrar miles lleva más de lo que aguanta una petición web: aquí se cuenta y
     # se encarga, y lo hace el ciclo de Dropbox por lotes.
-    r = svc.dbx.purge(dry_run=True)
+    r = svc.cloud.purge(dry_run=True)
     if body.apply:
-        svc.dropbox_purge_now.set()
+        svc.cloud_purge_now.set()
     return {"deleted": r.deleted, "bytes": r.bytes, "errors": r.errors[:5],
             "applied": body.apply}
 

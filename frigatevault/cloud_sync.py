@@ -1,12 +1,12 @@
-"""Cola de subida a Dropbox y su retención.
+"""Cola de subida a la nube y su retención.
 
-Dropbox es la copia reciente y accesible desde fuera; el NAS es el archivo
-principal. Por eso **Dropbox retiene siempre menos que el NAS**: con esa regla el
+La nube es la copia reciente y accesible desde fuera; el NAS es el archivo
+principal. Por eso **la nube retiene siempre menos que el NAS**: con esa regla el
 NAS nunca puede purgar algo que solo estuviera en la nube, y desaparece toda la
 maquinaria de invariantes que haría falta si pudiera ser al revés.
 
 Consecuencia directa: si un fichero espera en la cola y su edad ya supera la
-retención de Dropbox, no se sube. Subir para borrar acto seguido solo gasta la
+retención de la nube, no se sube. Subir para borrar acto seguido solo gasta la
 subida, y durante un backfill eso puede ser mucho.
 """
 
@@ -20,10 +20,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .cloud import (CloudAuthError, CloudClient, CloudError, CloudFull,
+                    CloudNetworkError, RateLimited)
 from .db import Store
 from .i18n import tr
-from .dropbox import (DropboxAuthError, DropboxClient, DropboxError, DropboxFull,
-                      DropboxNetworkError, RateLimited)
 
 log = logging.getLogger(__name__)
 
@@ -37,26 +37,22 @@ class UploadResult:
     skipped: int = 0
     failed: int = 0
     errors: list[str] = field(default_factory=list)
-    paused_until: float = 0.0     # si Dropbox pidió esperar
+    paused_until: float = 0.0     # si la nube pidió esperar
     network_errors: int = 0       # cortes de red: no cuentan como fallo del fichero
 
 
-# Lo que contesta Dropbox cuando se le escribe desde varios sitios a la vez.
-OCUPADO = "too_many_write_operations"
-
-
 @dataclass
-class DropboxPurgeResult:
+class CloudPurgeResult:
     deleted: int = 0
     bytes: int = 0
     errors: list[str] = field(default_factory=list)
     more: bool = False          # queda más por borrar
-    running: bool = False       # Dropbox sigue con el lote pedido
+    running: bool = False       # la nube sigue con el lote pedido
     busy: bool = False          # no dio abasto: repetir en un rato
 
 
-class DropboxSync:
-    def __init__(self, store: Store, client: DropboxClient, *,
+class CloudSync:
+    def __init__(self, store: Store, client: CloudClient, *,
                  archive_dir: str, remote_root: str = "/FrigateVault",
                  retention_days: int = 7, workers: int = 4):
         self.store = store
@@ -111,7 +107,7 @@ class DropboxSync:
             # Ya habría vencido: subirlo sería gastar la subida para borrarlo en
             # el siguiente ciclo.
             self.store.mark_upload_skipped(
-                row.id, f"más viejo que la retención de Dropbox ({self.retention_days} d)")
+                row.id, f"más viejo que la retención de {self.client.title} ({self.retention_days} d)")
             return "skipped", 0, ""
 
         local = os.path.join(self.archive_dir, row.rel_path)
@@ -124,20 +120,20 @@ class DropboxSync:
         destino = self.remote_path(row.rel_path)
         try:
             self.client.upload(local, destino)
-            self.store.mark_uploaded(row.id, destino)
+            self.store.mark_uploaded(row.id, destino, self.client.kind)
             return "ok", row.size or 0, ""
         except RateLimited as e:
             return "ratelimited", 0, str(e.retry_after)
-        except DropboxAuthError as e:
+        except CloudAuthError as e:
             return "auth", 0, str(e)
-        except DropboxNetworkError as e:
+        except CloudNetworkError as e:
             return "network", 0, str(e)
-        except DropboxFull as e:
+        except CloudFull as e:
             return "full", 0, str(e)
-        except (DropboxError, OSError) as e:
+        except (CloudError, OSError) as e:
             if isinstance(e, OSError) and not self.archive_ok():
                 return "nas", 0, "el NAS no responde"
-            self.store.mark_upload_failed(row.id, str(e))
+            self.store.mark_upload_failed(row.id, str(e), self.client.kind)
             return "failed", 0, f"{row.rel_path}: {e}"
 
     def upload_batch(self, limit: int = 25, *, now: float | None = None) -> UploadResult:
@@ -191,7 +187,7 @@ class DropboxSync:
                         # solo este fichero. Insistir con el resto empeora.
                         self.paused_until = time.time() + float(msg or 60)
                         res.paused_until = self.paused_until
-                        self.last_error = tr("Dropbox pide esperar {0}s", msg)
+                        self.last_error = tr("{0} pide esperar {1}s", self.client.title, msg)
                         self._bajar_ritmo()
                         parar.set()
                     elif estado == "network":
@@ -238,15 +234,19 @@ class DropboxSync:
 
     PAUSA_RED = 60.0            # tras un corte de red, antes de reintentar
     PAUSA_LLENO = 600.0         # sin espacio: la purga corre cada hora
-    CLAVE_RITMO = "dropbox_workers"
     MIN_WORKERS = 2
     VENTANA_QUEJAS = 600.0      # diez minutos
     QUEJAS_PARA_BAJAR = 3
     CALMA_PARA_SUBIR = 420.0    # siete minutos sin una sola queja
 
+    @property
+    def _clave_ritmo(self) -> str:
+        """Uno por servicio: lo que aguanta uno no dice nada de otro."""
+        return f"{self.client.kind}_workers"
+
     def _leer_ritmo_aprendido(self) -> int:
         try:
-            v = int(self.store.get_state(self.CLAVE_RITMO, "") or 0)
+            v = int(self.store.get_state(self._clave_ritmo, "") or 0)
         except (ValueError, TypeError):
             v = 0
         if v < 1:
@@ -256,7 +256,7 @@ class DropboxSync:
 
     def _guardar_ritmo(self) -> None:
         try:
-            self.store.set_state(self.CLAVE_RITMO, str(self.workers))
+            self.store.set_state(self._clave_ritmo, str(self.workers))
         except Exception:  # noqa: BLE001 - recordar es una comodidad, no crítico
             log.debug("no se pudo guardar el ritmo aprendido", exc_info=True)
 
@@ -285,8 +285,8 @@ class DropboxSync:
             self.workers -= 1
             self._ultimo_ajuste = now
             self._quejas.clear()
-            log.info("Dropbox se queja a menudo: se baja a %d subidas en paralelo",
-                     self.workers)
+            log.info("%s se queja a menudo: se baja a %d subidas en paralelo",
+                     self.client.title, self.workers)
             self._guardar_ritmo()
 
     def _subir_ritmo(self, *, now: float | None = None) -> None:
@@ -300,8 +300,8 @@ class DropboxSync:
         if self.workers < self.max_workers:
             self.workers += 1
             self._ultimo_ajuste = now
-            log.info("Dropbox aguanta: se sube a %d subidas en paralelo",
-                     self.workers)
+            log.info("%s aguanta: se sube a %d subidas en paralelo",
+                     self.client.title, self.workers)
             self._guardar_ritmo()
 
     # -- retención ---------------------------------------------------------
@@ -310,30 +310,30 @@ class DropboxSync:
     PLAZO_BORRADO = 1800.0
 
     def _vencidos(self, now: float, limit: int = 0) -> tuple[list, list[str]]:
-        filas = self.store.files_in_dropbox_older_than(
-            now - self.retention_days * DIA, limit=limit)
-        return filas, [self.store.dropbox_path(r.id) or self.remote_path(r.rel_path)
+        filas = self.store.files_in_cloud_older_than(
+            now - self.retention_days * DIA, self.client.kind, limit=limit)
+        return filas, [self.store.cloud_path(r.id) or self.remote_path(r.rel_path)
                        for r in filas]
 
-    def _anotar_borrados(self, res: DropboxPurgeResult, filas, rutas, errores) -> None:
+    def _anotar_borrados(self, res: CloudPurgeResult, filas, rutas, errores) -> None:
         # Los que Dropbox no pudo atender en ese momento siguen vencidos: salen
         # en el siguiente lote.
-        res.busy = any(OCUPADO in e for e in errores)
+        res.busy = any(self.client.is_busy(e) for e in errores)
         hechos = [r for r, e in zip(filas, errores) if not e]
-        self.store.mark_dbx_purged([r.id for r in hechos])
+        self.store.mark_cloud_purged([r.id for r in hechos])
         self.down_since = None
         res.deleted += len(hechos)
         res.bytes += sum(r.size or 0 for r in hechos)
         res.errors += [f"{p}: {e}" for p, e in zip(rutas, errores)
-                       if e and OCUPADO not in e]
+                       if e and not self.client.is_busy(e)]
 
-    def purge(self, *, dry_run: bool = True, now: float | None = None) -> DropboxPurgeResult:
-        """Borra de Dropbox todo lo vencido, esperando a que acabe."""
+    def purge(self, *, dry_run: bool = True, now: float | None = None) -> CloudPurgeResult:
+        """Borra de la nube todo lo vencido, esperando a que acabe."""
         # `or` no vale: un `now` de 0 es falso y se acabaría usando la
         # hora actual en su lugar, que es justo lo que el parámetro
         # existe para evitar.
         now = time.time() if now is None else now
-        res = DropboxPurgeResult()
+        res = CloudPurgeResult()
         if not self.client.configured:
             return res
         filas, rutas = self._vencidos(now)
@@ -348,7 +348,7 @@ class DropboxSync:
             except RateLimited as e:
                 self.paused_until = time.time() + e.retry_after
                 break
-            except DropboxError as e:
+            except CloudError as e:
                 # Lo pendiente queda para la próxima; insistir con el resto solo
                 # encadenaría el mismo fallo.
                 res.errors.append(str(e))
@@ -356,7 +356,7 @@ class DropboxSync:
             self._anotar_borrados(res, filas[i:i + n], rutas[i:i + n], errores)
         return res
 
-    def purge_step(self, *, now: float | None = None, limit: int = 1000) -> DropboxPurgeResult:
+    def purge_step(self, *, now: float | None = None, limit: int = 1000) -> CloudPurgeResult:
         """Un paso de la purga, sin esperar a Dropbox: pide un lote, o mira cómo
         va el que ya pidió. Así las subidas no se paran mientras borra.
 
@@ -365,7 +365,7 @@ class DropboxSync:
         borrado cuenta como borrado.
         """
         now = time.time() if now is None else now
-        res = DropboxPurgeResult()
+        res = CloudPurgeResult()
         if not self.client.configured:
             return res
         try:
@@ -380,19 +380,20 @@ class DropboxSync:
                 job, filas, rutas, desde = self._borrado
                 errores = self.client.delete_check(job, len(rutas))
                 if errores is None and time.time() - desde > self.PLAZO_BORRADO:
-                    raise DropboxError(tr("Dropbox no terminó de borrar a tiempo"))
+                    raise CloudError(tr("{0} no terminó de borrar a tiempo",
+                                        self.client.title))
         except RateLimited as e:
             self.paused_until = time.time() + e.retry_after
             res.running = True
             return res
-        except DropboxNetworkError as e:
+        except CloudNetworkError as e:
             # El corte es nuestro: el lote sigue andando en Dropbox.
             res.errors.append(str(e))
             res.running = self._borrado is not None
             return res
-        except DropboxError as e:
+        except CloudError as e:
             self._borrado = None
-            res.busy = OCUPADO in str(e)
+            res.busy = self.client.is_busy(str(e))
             if not res.busy:
                 res.errors.append(str(e))
             return res
@@ -444,10 +445,12 @@ class DropboxSync:
     def status(self, *, fast: bool = False) -> dict:
         """Estado de la copia. Con `fast` no toca la red en absoluto."""
         pend, atascados = self.store.count_pending_upload()
-        t = self.store.dropbox_totals()
+        t = self.store.cloud_totals(self.client.kind)
         out = {
+            "kind": self.client.kind,
+            "title": self.client.title,
             "configured": self.client.configured,
-            "account": self.client.tokens.account,
+            "account": self.client.account_name,
             "remote_root": self.remote_root,
             "retention_days": self.retention_days,
             "pending": pend,
@@ -469,7 +472,7 @@ class DropboxSync:
         if self.client.configured and not fast and not self.down_since:
             try:
                 out["space"] = self.client.space_usage()
-            except DropboxError as e:
+            except CloudError as e:
                 out["space"] = None
                 out["last_error"] = str(e)
         return out

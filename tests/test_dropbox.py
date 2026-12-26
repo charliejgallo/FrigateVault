@@ -15,15 +15,16 @@ from unittest import mock
 import httpx
 
 from frigatevault import db as dbm
+from frigatevault.cloud import CloudClient, CloudNetworkError, RateLimited
 from frigatevault.dropbox import (DropboxAuthError, DropboxClient, DropboxError,
-                                  DropboxNetworkError, RateLimited, Tokens,
+                                  DropboxNetworkError, Tokens,
                                   TokenStore, authorize_url, pkce_pair)
-from frigatevault.dropbox_sync import DropboxSync
+from frigatevault.cloud_sync import CloudSync
 
 DIA = 86400.0
 
 
-class ClienteFalso:
+class ClienteFalso(CloudClient):
     """Imita lo justo de DropboxClient para probar la política."""
 
     def __init__(self, *, configured=True, fallo=None):
@@ -39,7 +40,7 @@ class ClienteFalso:
         self.subidos.append((local, remote))
         return {"path_display": remote}
 
-    MAX_LOTE = 1000
+    kind, BUSY = "dropbox", DropboxClient.BUSY
 
     def delete_batch(self, paths):
         self.borrados += paths
@@ -75,7 +76,7 @@ class Base(unittest.TestCase):
         return full
 
     def sync(self, cliente=None, *, dias=7):
-        return DropboxSync(self.store, cliente or ClienteFalso(),
+        return CloudSync(self.store, cliente or ClienteFalso(),
                            archive_dir=self.archive, retention_days=dias)
 
 
@@ -275,7 +276,7 @@ class TestRetencionDropbox(Base):
 
         r = self.sync(Terco(), dias=7).purge_step(now=self.ahora, limit=2)
         self.assertEqual((r.deleted, len(r.errors)), (1, 1))
-        self.assertEqual(self.store.dropbox_totals()["files"], 1)
+        self.assertEqual(self.store.cloud_totals()["files"], 1)
 
         class Pared(ClienteFalso):
             def delete_batch(self, paths):
@@ -316,10 +317,10 @@ class TestRetencionDropbox(Base):
             r = paso()
             self.assertEqual((r.deleted, r.running, r.more), (0, True, False))
         self.assertEqual(Lento.pedidos, 1, "el lote en curso no se vuelve a pedir")
-        self.assertEqual(self.store.dropbox_totals()["files"], 3)
+        self.assertEqual(self.store.cloud_totals()["files"], 3)
         r = paso()
         self.assertEqual((r.deleted, r.running, r.more, len(r.errors)), (1, False, True, 1))
-        self.assertEqual(self.store.dropbox_totals()["files"], 2)
+        self.assertEqual(self.store.cloud_totals()["files"], 2)
 
     def test_si_dropbox_no_da_abasto_se_repite_pronto(self):
         """Subir mientras borra hace que rechace ficheros o el lote entero. No es
@@ -346,7 +347,7 @@ class TestRetencionDropbox(Base):
         s.client.delete_start = lambda p: ("", ["", '{"too_many_write_operations"}'])
         r = s.purge_step(now=self.ahora)
         self.assertEqual((r.deleted, r.busy, r.errors), (1, True, []))
-        self.assertEqual(self.store.dropbox_totals()["files"], 1)
+        self.assertEqual(self.store.cloud_totals()["files"], 1)
 
     def test_un_lote_eterno_se_suelta(self):
         self.subir("Timbre/a.mp4", 30)
@@ -486,7 +487,7 @@ class TestSubidaEnParalelo(Base):
         for i in range(8):
             self.archivar(f"Timbre/{i}.mp4", edad_dias=0.1)
         c = Lento()
-        s = DropboxSync(self.store, c, archive_dir=self.archive,
+        s = CloudSync(self.store, c, archive_dir=self.archive,
                         retention_days=7, workers=4)
         r = s.upload_batch(limit=8, now=self.ahora)
         self.assertEqual(r.uploaded, 8)
@@ -497,7 +498,7 @@ class TestSubidaEnParalelo(Base):
         for i in range(10):
             self.archivar(f"Timbre/{i}.mp4", edad_dias=0.1, size=100)
         c = ClienteFalso()
-        s = DropboxSync(self.store, c, archive_dir=self.archive,
+        s = CloudSync(self.store, c, archive_dir=self.archive,
                         retention_days=7, workers=4)
         r = s.upload_batch(limit=10, now=self.ahora)
         self.assertEqual(r.uploaded, 10)
@@ -511,7 +512,7 @@ class TestSubidaEnParalelo(Base):
         for i in range(8):
             self.archivar(f"Timbre/{i}.mp4", edad_dias=0.1)
         c = ClienteFalso(fallo=RateLimited(120))
-        s = DropboxSync(self.store, c, archive_dir=self.archive,
+        s = CloudSync(self.store, c, archive_dir=self.archive,
                         retention_days=7, workers=4)
         r = s.upload_batch(limit=8, now=self.ahora)
         self.assertEqual(r.uploaded, 0)
@@ -522,7 +523,7 @@ class TestSubidaEnParalelo(Base):
         self.archivar("Timbre/viejo.mp4", edad_dias=30)
         self.archivar("Timbre/nuevo.mp4", edad_dias=0.1)
         c = ClienteFalso()
-        s = DropboxSync(self.store, c, archive_dir=self.archive,
+        s = CloudSync(self.store, c, archive_dir=self.archive,
                         retention_days=7, workers=4)
         r = s.upload_batch(limit=10, now=self.ahora)
         self.assertEqual(r.uploaded, 1)
@@ -532,7 +533,7 @@ class TestSubidaEnParalelo(Base):
         for i in range(4):
             self.archivar(f"Timbre/{i}.mp4", edad_dias=0.1)
         c = ClienteFalso()
-        s = DropboxSync(self.store, c, archive_dir=self.archive,
+        s = CloudSync(self.store, c, archive_dir=self.archive,
                         retention_days=7, workers=1)
         self.assertEqual(s.upload_batch(limit=4, now=self.ahora).uploaded, 4)
 
@@ -544,7 +545,7 @@ class TestRitmoAdaptativo(Base):
     a que las quejas sean **frecuentes**."""
 
     def sync8(self, cliente):
-        return DropboxSync(self.store, cliente, archive_dir=self.archive,
+        return CloudSync(self.store, cliente, archive_dir=self.archive,
                            retention_days=7, workers=8)
 
     def test_una_queja_suelta_no_baja_el_ritmo(self):
@@ -642,7 +643,7 @@ class TestRitmoRecordado(Base):
     cada vez que arranca el contenedor es tirar el trabajo hecho."""
 
     def sync(self, cliente=None, *, workers=8):
-        return DropboxSync(self.store, cliente or ClienteFalso(),
+        return CloudSync(self.store, cliente or ClienteFalso(),
                            archive_dir=self.archive, retention_days=7,
                            workers=workers)
 
@@ -689,7 +690,7 @@ class TestRitmoRecordado(Base):
 
     def test_el_suelo_tambien_se_respeta_al_recordar(self):
         self.store.set_state("dropbox_workers", "1")
-        self.assertGreaterEqual(self.sync().workers, DropboxSync.MIN_WORKERS)
+        self.assertGreaterEqual(self.sync().workers, CloudSync.MIN_WORKERS)
 
 
 class TestEstadoSinRed(Base):
@@ -763,7 +764,7 @@ class TestCortesDeRed(Base):
     def test_varios_hilos_caidos_a_la_vez_son_una_sola_queja(self):
         for i in range(8):
             self.archivar(f"Timbre/{i}.mp4", edad_dias=0.1)
-        s = DropboxSync(self.store, ClienteFalso(fallo=DropboxNetworkError(self.CORTE)),
+        s = CloudSync(self.store, ClienteFalso(fallo=DropboxNetworkError(self.CORTE)),
                         archive_dir=self.archive, retention_days=7, workers=8)
         r = s.upload_batch(limit=8, now=self.ahora)
         self.assertGreaterEqual(r.network_errors, 1)
@@ -772,7 +773,7 @@ class TestCortesDeRed(Base):
 
     def test_cortes_repetidos_bajan_el_ritmo(self):
         self.archivar("Timbre/a.mp4", edad_dias=0.1)
-        s = DropboxSync(self.store, ClienteFalso(fallo=DropboxNetworkError(self.CORTE)),
+        s = CloudSync(self.store, ClienteFalso(fallo=DropboxNetworkError(self.CORTE)),
                         archive_dir=self.archive, retention_days=7, workers=8)
         for _ in range(3):
             s.paused_until = 0
@@ -840,7 +841,7 @@ class TestClienteSinRed(unittest.TestCase):
                 self.borrar(mala)
 
     def test_un_lote_que_no_acaba_se_deja_para_luego(self):
-        with self.assertRaises(DropboxNetworkError):
+        with self.assertRaises(CloudNetworkError):
             self.borrar({".tag": "async_job_id", "async_job_id": "j"}, timeout=-1)
 
     def test_un_timeout_al_subir_es_error_de_red(self):

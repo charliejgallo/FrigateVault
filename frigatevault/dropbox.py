@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from .cloud import (CloudAuthError, CloudClient, CloudError, CloudFull,
+                    CloudNetworkError, RateLimited)
 from .i18n import tr
 
 log = logging.getLogger(__name__)
@@ -39,11 +41,11 @@ SIMPLE_LIMIT = 140 * 1024 * 1024
 CHUNK = 8 * 1024 * 1024
 
 
-class DropboxError(RuntimeError):
+class DropboxError(CloudError):
     pass
 
 
-class DropboxAuthError(DropboxError):
+class DropboxAuthError(DropboxError, CloudAuthError):
     """Hay que volver a autorizar o arreglar los permisos de la app.
 
     Se distingue de un fallo normal porque **reintentar no lo arregla**: hasta que
@@ -53,7 +55,7 @@ class DropboxAuthError(DropboxError):
     """
 
 
-class DropboxNetworkError(DropboxError):
+class DropboxNetworkError(DropboxError, CloudNetworkError):
     """No se llegó a hablar con Dropbox: timeout, conexión caída, DNS.
 
     Es lo contrario de `DropboxAuthError`: **reintentar sí lo arregla**, y el
@@ -64,14 +66,8 @@ class DropboxNetworkError(DropboxError):
     """
 
 
-class DropboxFull(DropboxError):
+class DropboxFull(DropboxError, CloudFull):
     """No cabe nada más. Afecta a la cola entera, no a este fichero."""
-
-
-class RateLimited(DropboxError):
-    def __init__(self, retry_after: float):
-        super().__init__(f"Dropbox pide esperar {retry_after:.0f}s")
-        self.retry_after = retry_after
 
 
 @dataclass
@@ -136,7 +132,11 @@ class TokenStore:
         os.replace(tmp, self.path)
 
 
-class DropboxClient:
+class DropboxClient(CloudClient):
+    kind = "dropbox"
+    # Lo que contesta cuando se le escribe desde varios sitios a la vez.
+    BUSY = "too_many_write_operations"
+
     def __init__(self, store: TokenStore, *, timeout: float = 60.0):
         self.store = store
         self.tokens = store.load()
@@ -187,6 +187,10 @@ class DropboxClient:
             self.tokens = t
             self.store.save(t)
         return t
+
+    @property
+    def account_name(self) -> str:
+        return self.tokens.account
 
     def _access_token(self) -> str:
         """Token vigente, renovándolo si toca.
@@ -365,20 +369,4 @@ class DropboxClient:
             texto = "" if e.get(".tag") == "success" else json.dumps(e)
             # Que ya no esté es el resultado buscado, no un fallo.
             out.append("" if "not_found" in texto else texto[:200])
-        return out
-
-    def delete_batch(self, paths: list[str], *, timeout: float = 1800.0) -> list[str]:
-        """Borra un lote y espera a que acabe. Para la línea de comandos."""
-        if not paths:
-            return []
-        job, out = self.delete_start(paths)
-        fin, espera = time.time() + timeout, 0.5
-        while out is None:
-            if time.time() > fin:
-                # Puede que termine igual: la próxima vez saldrán como «ya no
-                # están», que cuenta como borrado.
-                raise DropboxNetworkError(tr("Dropbox no terminó de borrar a tiempo"))
-            time.sleep(espera)
-            espera = min(espera * 1.5, 5.0)
-            out = self.delete_check(job, len(paths))
         return out

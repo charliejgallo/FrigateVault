@@ -36,7 +36,7 @@ def estado(**kw):
         "failures": {"total": 0, "unreviewed": 0},
         "totals": {"files": 50, "bytes": 600 * 1024 ** 2},
         "queue": 0, "uptime": 3600,
-        "dropbox": {"pending": 0, "files": 50, "stuck": 0},
+        "cloud": {"pending": 0, "files": 50, "stuck": 0},
         "failed_events": {"retryable": 0, "abandoned": 0},
     }
     for k, v in kw.items():
@@ -129,7 +129,7 @@ class TestCuandoHayProblema(unittest.TestCase):
         self.assertIn("cola", s["detalle"])
 
     def test_dropbox_sin_autorizar(self):
-        s = build_state(estado(dropbox={"needs_authorization": True}), prevision(), {})
+        s = build_state(estado(cloud={"needs_authorization": True}), prevision(), {})
         self.assertEqual(s["problema"], "ON")
 
     def test_pocos_videos_perdidos_son_una_advertencia(self):
@@ -202,7 +202,7 @@ class TestEstadoCompleto(unittest.TestCase):
     cincuenta. El estado lo compone el servicio, no cada consumidor."""
 
     def test_los_ficheros_del_nas_no_pueden_ser_menos_que_los_de_dropbox(self):
-        s = build_state(estado(totals={"files": 50}, dropbox={"files": 50}),
+        s = build_state(estado(totals={"files": 50}, cloud={"files": 50}),
                         prevision(), {})
         self.assertEqual(s["ficheros"], 50)
         self.assertGreaterEqual(s["ficheros"], s["dropbox_ficheros"])

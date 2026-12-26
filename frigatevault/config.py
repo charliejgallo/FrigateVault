@@ -141,20 +141,20 @@ class Config:
     video_filter: VideoFilter
     db_path: str = "data/frigatevault.db"
     dropbox_app_key: str = ""
-    dropbox_remote_root: str = "/FrigateVault"
+    cloud_remote_root: str = "/FrigateVault"
     dropbox_tokens_path: str = "data/dropbox_tokens.json"
-    dropbox_enabled: bool = True
+    cloud_enabled: bool = True
     # Techo de subidas en paralelo. Es un techo, no un objetivo: el servicio
     # busca por su cuenta el mayor número que Dropbox aguante sin quejarse, y
     # con el límite en cuatro nunca averiguaría si admite más.
-    dropbox_workers: int = 8
-    dropbox_batch: int = 40      # ficheros por tanda
+    cloud_workers: int = 8
+    cloud_batch: int = 40      # ficheros por tanda
     ha_enabled: bool = True
     ha_discovery_prefix: str = "homeassistant"
     ha_node_id: str = "frigatevault"
     password_hash: str = ""      # vacío = panel abierto
     retention_days_nas: int = 90
-    retention_days_dropbox: int = 7
+    retention_days_cloud: int = 7
     max_bytes_nas: int = 3 * 1024**4          # 3 TB
     health: Thresholds = field(default_factory=Thresholds)
     language: str = i18n.SOURCE
@@ -203,9 +203,9 @@ class Config:
         nube, y desaparece toda la maquinaria de invariantes que haría falta si no.
         """
         errores = []
-        if self.retention_days_dropbox >= self.retention_days_nas:
+        if self.retention_days_cloud >= self.retention_days_nas:
             errores.append(
-                f"la retención de Dropbox ({self.retention_days_dropbox} d) debe ser menor "
+                f"la retención de Dropbox ({self.retention_days_cloud} d) debe ser menor "
                 f"que la del NAS ({self.retention_days_nas} d)")
         if self.settings.pre_padding < 0 or self.settings.post_padding < 0:
             errores.append("el padding no puede ser negativo")
@@ -280,11 +280,11 @@ def load(path: str = DEFAULT_PATH) -> Config:
     dbx = raw.get("dropbox", {})
     cfg = Config(smb=smb, mqtt=mq, settings=settings, video_filter=vf,
                   dropbox_app_key=dbx.get("app_key", ""),
-                  dropbox_remote_root=dbx.get("remote_root", "/FrigateVault"),
+                  cloud_remote_root=dbx.get("remote_root", "/FrigateVault"),
                   dropbox_tokens_path=dbx.get("tokens_path", "data/dropbox_tokens.json"),
-                  dropbox_enabled=bool(dbx.get("enabled", True)),
-                  dropbox_workers=int(dbx.get("workers", 8)),
-                  dropbox_batch=int(dbx.get("batch", 40)),
+                  cloud_enabled=bool(dbx.get("enabled", True)),
+                  cloud_workers=int(dbx.get("workers", 8)),
+                  cloud_batch=int(dbx.get("batch", 40)),
                   ha_enabled=bool(raw.get("homeassistant", {}).get("enabled", True)),
                   ha_discovery_prefix=raw.get("homeassistant", {}).get(
                       "discovery_prefix", "homeassistant"),
@@ -292,7 +292,7 @@ def load(path: str = DEFAULT_PATH) -> Config:
                   password_hash=raw.get("auth", {}).get("password_hash", ""),
                   db_path=raw.get("db_path", "data/frigatevault.db"),
                   retention_days_nas=int(r.get("nas_days", 90)),
-                  retention_days_dropbox=int(r.get("dropbox_days", 7)),
+                  retention_days_cloud=int(r.get("dropbox_days", 7)),
                   max_bytes_nas=int(r.get("max_bytes_nas", 3 * 1024**4)),
                   health=Thresholds.from_dict(raw.get("health")),
                   language=i18n.set_language(raw.get("language", i18n.SOURCE)),

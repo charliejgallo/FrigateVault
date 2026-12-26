@@ -265,14 +265,14 @@ def cmd_dropbox(args) -> int:
     """Autorización y cola de Dropbox desde la consola."""
     from .dropbox import (DropboxAuthError, DropboxClient, TokenStore,
                           authorize_url, pkce_pair)
-    from .dropbox_sync import DropboxSync
+    from .cloud_sync import CloudSync
 
     cfg = cfgmod.load(args.config)
     cliente = DropboxClient(TokenStore(cfg.dropbox_tokens_path))
     with dbm.Store(cfg.db_path) as store:
-        sync = DropboxSync(store, cliente, archive_dir=cfg.settings.archive_dir,
-                           remote_root=cfg.dropbox_remote_root,
-                           retention_days=cfg.retention_days_dropbox)
+        sync = CloudSync(store, cliente, archive_dir=cfg.settings.archive_dir,
+                         remote_root=cfg.cloud_remote_root,
+                         retention_days=cfg.retention_days_cloud)
 
         if args.accion == "auth":
             key = args.app_key or cfg.dropbox_app_key

@@ -198,7 +198,7 @@ async function cargarEstado() {
   } catch (_) {}
 
   // -- dropbox
-  const d = s.dropbox || {};
+  const d = s.cloud || {};
   const dr = $('#dbx-resumen'); dr.innerHTML = '';
   if (!d.configured) {
     dr.appendChild(el('p', 'note', T('Sin autorizar. La copia fuera de casa está desactivada.')));
@@ -637,6 +637,7 @@ async function pintarFallidos(f) {
   $('#fallidos-sub').textContent = f.reviewed
     ? T('{0} sin revisar · {1} revisados', f.unreviewed, f.reviewed) : `${f.total}`;
   $('#fallidos-revisar').disabled = !f.unreviewed;
+  $('#fallidos-quitar').hidden = !f.reviewed;
 
   let d;
   try { d = await api('/api/failures'); } catch (_) { return; }
@@ -654,22 +655,38 @@ async function pintarFallidos(f) {
     celda(x.name ? x.name.split('/').pop() : x.event_id, 'mono').title = x.name || x.event_id;
     celda(x.camera || '—');
     celda(fecha(x.event_time));
-    celda(x.dest === 'dropbox' ? 'Dropbox' : 'NAS');
+    celda(x.dest_title);
     celda(x.attempts, 'n');
-    celda(x.error || '—').style.minWidth = '220px';
+    const err = celda(x.reviewed_at && x.error ? '' : x.error || '—');
+    err.style.minWidth = '220px';
+    if (x.reviewed_at && x.error) {      // ya se vio: que no ocupe media pantalla
+      const det = el('details');
+      det.append(el('summary', '', T('ver detalle')), el('div', '', x.error));
+      err.appendChild(det);
+    }
     celda(x.retry_at ? T('reintentando') : x.reviewed_at ? T('revisado') : T('sin revisar'));
     const b = el('div', 'row'); tr.insertCell().appendChild(b);
     const re = el('button', 'ghost', T('Reintentar'));
     re.disabled = !!x.retry_at;
     re.onclick = () => accionFallidos('/api/failures/retry', { ids: [x.id] }, reintentados);
-    const rv = el('button', 'ghost', x.reviewed_at ? T('Quitar revisado') : T('Revisado'));
+    const rv = el('button', 'ghost', x.reviewed_at ? T('Volver a sin revisar') : T('Revisado'));
     rv.onclick = () => accionFallidos('/api/failures/review',
       { ids: [x.id], reviewed: !x.reviewed_at }, revisados);
     b.append(re, rv);
+    if (x.reviewed_at) {
+      const q = el('button', 'ghost', T('Quitar de la lista'));
+      q.onclick = () => quitarFallidos([x.id]);
+      b.append(q);
+    }
   });
 }
 $('#fallidos-reintentar').onclick = () =>
   accionFallidos('/api/failures/retry', {}, reintentados);
+const quitarFallidos = (ids) => {
+  if (confirm(T('Dejarán de mostrarse y de contar, pero siguen sin sincronizar. ¿Quitar de la lista?')))
+    accionFallidos('/api/failures/dismiss', { ids }, revisados);
+};
+$('#fallidos-quitar').onclick = () => quitarFallidos(null);
 $('#fallidos-revisar').onclick = () =>
   accionFallidos('/api/failures/review', { reviewed: true }, revisados);
 

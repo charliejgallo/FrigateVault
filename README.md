@@ -230,7 +230,8 @@ itself without `config.local.json`.
 | `ha.py` | Home Assistant entities |
 | `retention.py` | Purge by age and space, forecast, reconciliation |
 | `simulator.py` | Prices a set of filters with your own history |
-| `dropbox.py`, `dropbox_sync.py` | PKCE authorization, uploads, queue and retention |
+| `cloud.py`, `cloud_sync.py` | What a cloud service must offer, and the upload queue and retention |
+| `dropbox.py` | The Dropbox client: PKCE authorization, uploads and deletion |
 | `recovery.py`, `frigate_db.py` | Finds missed events in Frigate's database |
 | `disk_mark.py` | Checks that the archive is on its own disk |
 | `updates.py`, `version.py` | Looks for a new release once a day |

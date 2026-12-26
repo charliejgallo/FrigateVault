@@ -26,6 +26,7 @@ from types import SimpleNamespace
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 from frigatevault import api, config, service  # noqa: E402
+from frigatevault.cloud import CloudClient  # noqa: E402
 from frigatevault.dropbox import Tokens  # noqa: E402
 from frigatevault.mqtt import Event  # noqa: E402
 
@@ -137,9 +138,11 @@ def fill(svc, tmp, archive, days):
         final=True)
 
 
-class Dropbox:
+class Dropbox(CloudClient):
+    kind = "dropbox"
     configured = True
     tokens = Tokens(app_key="demo", refresh_token="demo", account="demo@example.com")
+    account_name = tokens.account
 
     def space_usage(self, **_):
         return {"used": int(412 * GIB), "allocated": int(2048 * GIB)}
@@ -170,7 +173,7 @@ def build(tmp, lang, days):
                    "dropbox": {"tokens_path": os.path.join(tmp, "tokens.json")},
                    "db_path": os.path.join(tmp, "demo.db")}, f)
     svc = service.Service(config.load(path))
-    svc.dropbox = svc.dbx.client = Dropbox()
+    svc.dropbox = svc.cloud.client = Dropbox()
     svc.smb = svc.pipeline.smb = Share()
     fill(svc, tmp, archive, days)
 

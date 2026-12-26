@@ -226,7 +226,7 @@ def build_state(status: dict, forecast: dict, hoy: dict) -> dict:
     listos para mostrar, y las automatizaciones comparan números limpios.
     """
     c = status.get("counters", {})
-    d = status.get("dropbox", {}) or {}
+    d = status.get("cloud", {}) or {}
     m = status.get("mqtt", {}) or {}
     # El servicio ya lo trae calculado; se recalcula solo si falta.
     salud = status.get("health") or healthmod.evaluate(status).as_dict()

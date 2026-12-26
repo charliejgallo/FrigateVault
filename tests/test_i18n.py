@@ -134,7 +134,7 @@ class TestIdioma(unittest.TestCase):
             {"mqtt": {"connected": True, "frigate_offline_since": V},
              "share": {"down_since": V}, "nas": {"down_since": V, "total": 100, "free": 1},
              "last_purge": {"errors": ["E"]}, "counters": {"last_dropped_at": AHORA},
-             "dropbox": {"needs_authorization": True, "full_since": V, "down_since": V,
+             "cloud": {"needs_authorization": True, "full_since": V, "down_since": V,
                          "pending": 999, "queue_growth": {"growing": True}}},
             {"mqtt": {"connected": True}, "uptime": 99999, "last_archived_at": V},
             {"failures": {"unreviewed": 99, "burst": 99, "last_day": 99, "events_last_day": 99}},
@@ -145,6 +145,8 @@ class TestIdioma(unittest.TestCase):
             h = health.evaluate(st, now=AHORA)
             for t in [h.reason] + [x for i in h.issues for x in (i.short, i.title, i.detail)]:
                 with self.subTest(t):
+                    # El nombre del servicio es un dato, no un texto por traducir.
+                    t = t.replace("Dropbox", "")
                     self.assertNotRegex(re.sub(r"\d (h|min)\b", "", t), r"[a-wyzáéíóúñ]")
 
     def test_un_idioma_desconocido_no_impide_arrancar(self):
