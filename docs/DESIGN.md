@@ -162,7 +162,8 @@ FrigateVault does not update itself. Replacing its own container would need the
 Docker socket, which is full control of the NAS, for a service that otherwise runs
 without privileges.
 
-ZimaOS already does it for the apps installed from its stores. Since the store format
+ZimaOS already does it for the apps linked to one of its stores, by the `id` and
+`repo_id` of their `x-casaos` block. Since the store format
 changed, a store is a set of static files with an `index.json`, built from `Apps/` with
 the official action and published on GitHub Pages by the `store` workflow. The older
 format, a zip of the repository, is only read by older versions: ZimaOS 1.8 still

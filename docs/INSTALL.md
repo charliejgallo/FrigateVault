@@ -87,9 +87,8 @@ the configuration and the database go there.
 
 ## 3. Install
 
-There are two ways. The app store one needs no terminal. It is the newest and least
-tested: how ZimaOS handles its updates has not been confirmed yet. The other one has
-been in use for longer.
+There are two ways. The app store one needs no terminal, and is the newest: a first
+install from it has not been tested yet. The other one has been in use for longer.
 
 ### From the ZimaOS app store
 
@@ -170,10 +169,14 @@ GitHub once a day and sends nothing about your installation. `FV_UPDATE_CHECK=0`
 turns it off on a new installation, and `"update_check": false` in `config.json` on
 an existing one.
 
-- **Installed from the app store**: ZimaOS should offer the update like for any other
-  app. It only does so for apps installed from a store, not for customized ones. For
-  those, change the image tag in the app's settings, for example from `1.0.0` to
-  `1.0.1`, and save.
+- **From ZimaOS**: with the store added, the update shows up in the *Update* tab of the
+  installed apps, sometimes as *Image update available*. Settings and folders stay as
+  they are. If the app was installed by hand from a compose file, ZimaOS does not know
+  which store it belongs to until its `x-casaos` block has these two lines:
+  ```yaml
+  id: io.github.charliejgallo.frigatevault
+  repo_id: charliejgallo-frigatevault
+  ```
 - **Built on the NAS**: `docker restart` does **not** run new code, the container has
   to be recreated. This does it, also when the container is managed by ZimaOS:
   ```bash
