@@ -7,6 +7,7 @@ __pycache__/
 .env
 config.local.json
 casaos-app*.yml
+Apps/
 data/
 notas/
 tests/

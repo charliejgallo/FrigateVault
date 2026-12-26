@@ -1,7 +1,7 @@
 # Installing on a ZimaBoard
 
-Step by step, for a ZimaBoard or any other NAS with ZimaOS. It was written and
-tested on a ZimaBoard 2 with ZimaOS 1.8. CasaOS and other Docker hosts should work
+Step by step, for a ZimaBoard or any other NAS with ZimaOS. It was written
+for a ZimaBoard 2 with ZimaOS 1.8. CasaOS and other Docker hosts should work
 too, but have not been tested.
 
 ## First: is this for you?
@@ -76,44 +76,62 @@ which is only read to recover missed events. From another computer you should be
 
 Give Home Assistant a fixed IP address, or a DHCP reservation in your router.
 
-## 2. Prepare the ZimaBoard
+## 2. Find the big disk
 
-1. Turn on SSH: *Settings → Developer Mode → SSH Access*.
-2. Connect with your ZimaOS user:
-   ```bash
-   ssh <user>@<nas-ip>
+Open the ZimaOS **Files** app and look at the name of your big disk or RAID. One
+called `NAS-Storage` is `/media/NAS-Storage`, and the archive goes there, for
+example in `/media/NAS-Storage/Frigate/archive`. Create that folder.
+
+**`/DATA` is not the big disk**: it lives on the small internal storage, and only
+the configuration and the database go there.
+
+## 3. Install
+
+There are two ways. The app store one needs no terminal and gets updates from
+ZimaOS. It is new in version 1.0.0; the other one has been in use for longer.
+
+### From the ZimaOS app store
+
+1. In the ZimaOS *App Store*, add a source (*More Apps* → *Add source*) with this
+   address:
    ```
-3. Find where the big disk is mounted:
-   ```bash
-   df -h | grep /media
+   https://github.com/charliejgallo/FrigateVault/archive/refs/heads/main.zip
    ```
-   With a RAID called `NAS-Storage` it is `/media/NAS-Storage`. The archive goes
-   there. **`/DATA` is not the big disk**: it lives on the small internal storage,
-   and only the configuration and the database go there.
+2. Look for **FrigateVault** and choose the **custom install**, because there are
+   values to fill in before it starts. They are in the table below.
+3. Change the folder of the `/archive` volume to the one from step 2 of this guide.
+4. Install, and open the panel at `http://<nas-ip>:8723`.
 
-## 3. Download and configure
+### Building it on the NAS
 
-```bash
-sudo git clone https://github.com/charliejgallo/FrigateVault.git /DATA/FrigateVault
-```
+1. Turn on SSH in *Settings → Developer Mode → SSH Access*, and connect with your
+   ZimaOS user: `ssh <user>@<nas-ip>`.
+2. Download it:
+   ```bash
+   sudo git clone https://github.com/charliejgallo/FrigateVault.git /DATA/FrigateVault
+   ```
+3. Create the settings file and fill in the values of the table below:
+   ```bash
+   cd /DATA/FrigateVault && sudo cp .env.example .env && sudo chmod 600 .env && sudo vi .env
+   ```
+4. Build and start it. The first time takes a few minutes, because it downloads
+   ffmpeg:
+   ```bash
+   sudo ./install-zimaos.sh
+   ```
 
-```bash
-cd /DATA/FrigateVault && sudo cp .env.example .env && sudo chmod 600 .env
-```
+It stops if the archive folder would end up on the system disk. That means the big
+disk is not mounted or the path is wrong.
 
-```bash
-sudo vi .env
-```
-
-What you need to fill in:
+### Values to fill in
 
 | Variable | What to put |
 |---|---|
 | `FV_SMB_HOST` | IP address of the Home Assistant server |
 | `FV_SMB_USER`, `FV_SMB_PASS` | Username and password of the Samba app |
 | `FV_MQTT_USER`, `FV_MQTT_PASS` | The MQTT user from step 1 |
-| `FV_ARCHIVE_HOST_DIR` | A folder on the big disk, such as `/media/NAS-Storage/Frigate/archive` |
-| `FV_PASSWORD` | Password for the panel |
+| `FV_ARCHIVE_HOST_DIR` | The archive folder. Only when building it; in the app store it is the `/archive` volume |
+| `FV_PASSWORD` | Password for the panel. Without one, anyone on your network can open it |
 | `FV_LANG` | `en`, `es` or `pt` |
 | `FV_NAS_DAYS`, `FV_MAX_GIB` | How long to keep videos, and how much space they may take |
 | `TZ` | Your time zone, such as `Europe/Madrid` |
@@ -121,20 +139,7 @@ What you need to fill in:
 These values are used on the first start only. After that, everything is changed
 from the panel.
 
-## 4. Install
-
-```bash
-sudo ./install-zimaos.sh
-```
-
-It builds the image on the ZimaBoard itself, which takes a few minutes the first
-time because it downloads ffmpeg. At the end it shows the address of the panel:
-`http://<nas-ip>:8723`.
-
-It stops if the archive folder would end up on the system disk. That means the big
-disk is not mounted or the path is wrong.
-
-## 5. Check that it works
+## 4. Check that it works
 
 1. The status at the top of the panel should go from *starting* to *ok*, with
    *MQTT connected*.
@@ -149,27 +154,7 @@ If the status does not reach *ok*, it says why. See
 In Home Assistant, a *FrigateVault* device appears on its own under the MQTT
 integration.
 
-## 6. Add it to the ZimaOS home screen (optional)
-
-CasaOS always pulls images, even with `pull_policy: never`, so the image has to be
-in a registry. The installer runs one on the NAS that only listens on `127.0.0.1`.
-
-1. Remove the container started by the installer, which holds the same name and
-   port. Data lives in the volumes and is kept:
-   ```bash
-   sudo ./install-zimaos.sh down
-   ```
-2. Publish the image:
-   ```bash
-   sudo ./install-zimaos.sh publish
-   ```
-3. Copy `casaos-app.example.yml` to `casaos-app.yml` and replace the placeholders.
-   CasaOS does not read `.env`, so the credentials and the archive path go in the
-   file. Git ignores it: **do not commit it**.
-4. In ZimaOS, press **+** next to *Apps*, choose **Install a customized app** and
-   paste the file.
-
-## 7. Copy to Dropbox (optional)
+## 5. Copy to Dropbox (optional)
 
 Create your own free app at
 [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps): *Create
@@ -179,24 +164,32 @@ panel's Dropbox tab. No secret is needed: it uses PKCE.
 
 ## Update
 
-`docker restart` does **not** run new code: it restarts the container with the
-image it already had. It has to be recreated, and when the app was installed from
-the ZimaOS screen the compose file that counts is the one CasaOS keeps under
-`/var/lib/casaos/apps/`. This does everything:
+The panel and Home Assistant show when there is a new version. FrigateVault asks
+GitHub once a day and sends nothing about your installation. `FV_UPDATE_CHECK=0`
+turns it off on a new installation, and `"update_check": false` in `config.json` on
+an existing one.
 
-```bash
-cd /DATA/FrigateVault && sudo git pull
-```
+- **Installed from the app store**: ZimaOS offers the update like for any other app.
+  It only replaces the image; your settings and folders stay as they are.
+- **Built on the NAS**: `docker restart` does **not** run new code, the container has
+  to be recreated. This does it, also when the container is managed by ZimaOS:
+  ```bash
+  cd /DATA/FrigateVault && sudo git pull && sudo ./install-zimaos.sh update
+  ```
 
-```bash
-sudo ./install-zimaos.sh update
-```
+### Going back
 
-Database migrations run on start. Back up `/DATA/AppData/frigatevault/` first if
-you want a way back.
+Before a new version touches the database, it is copied to
+`/DATA/AppData/frigatevault/backups/before-<new version>/`, with the settings. The
+last two copies are kept.
 
-An app installed from the ZimaOS screen keeps its own compose file, so new options
-such as the log size cap have to be added there by hand.
+If a new version does not work for you, open the app's settings in ZimaOS and change
+the image tag back to the previous version, for example
+`ghcr.io/charliejgallo/frigatevault:1.0.0`. That is usually enough. If the older
+version cannot read the database, stop the app, put the files of that folder back in
+`/DATA/AppData/frigatevault/`, delete `frigatevault.db-wal` and `frigatevault.db-shm`,
+and start it. Events archived after the update will be missing from the list until
+you use **Recover what is missing**; their videos are not deleted.
 
 ## Settings
 
@@ -219,6 +212,7 @@ a change made in the panel.
 | `FV_NAS_DAYS`, `FV_DROPBOX_DAYS` | Retention | `90` / `7` |
 | `FV_MAX_GIB` | Space cap | `3072` |
 | `FV_FAIL_*` | Warning/problem thresholds, see the README | |
+| `FV_UPDATE_CHECK` | Ask GitHub once a day for new versions | `1` |
 | `FV_HA_ENABLED` | Publish Home Assistant entities | `1` |
 | `FV_PASSWORD` | Panel password, only if none is set; stored hashed | none |
 | `PUID`, `PGID` | Owner of the archived files | `999` / `1000` |
@@ -228,9 +222,11 @@ Set a password: the panel serves your camera footage.
 ## Troubleshooting
 
 ```bash
-cd /DATA/FrigateVault && sudo ./install-zimaos.sh logs
+sudo docker logs --tail 100 frigatevault
 ```
 
+- **The panel does not open and the app keeps restarting**: `FV_SMB_HOST` is empty.
+  Fill it in, in the app's settings.
 - **It never reaches `ok`**: the reason next to the status says which side fails.
   For MQTT, check the username and password. For Frigate's folder, check that
   `media` is enabled in the Samba app.
@@ -252,11 +248,12 @@ cd /DATA/FrigateVault && sudo ./install-zimaos.sh logs
 
 ## Uninstall
 
+Remove it from the ZimaOS screen, without deleting the app's data if it offers to.
+If you built it on the NAS, use this instead:
+
 ```bash
 cd /DATA/FrigateVault && sudo ./install-zimaos.sh down
 ```
 
-If you installed it from the ZimaOS screen, remove it from there, without deleting
-the app's data if it offers to. Your videos stay
-in the archive folder, and the configuration in `/DATA/AppData/frigatevault`.
+Your videos stay in the archive folder, and the configuration in `/DATA/AppData/frigatevault`.
 Delete them by hand if you no longer want them.

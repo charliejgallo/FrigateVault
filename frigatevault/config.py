@@ -58,7 +58,7 @@ def bootstrap(path: str = DEFAULT_PATH) -> bool:
         },
         "nas": {"archive_dir": _env("ARCHIVE_DIR", "/archive")},
         "mqtt": {
-            "host": _env("MQTT_HOST", host),
+            "host": _env("MQTT_HOST") or host,
             "port": int(_env("MQTT_PORT", "1883")),
             "username": _env("MQTT_USER", ""),
             "password": _env("MQTT_PASS", ""),
@@ -98,6 +98,7 @@ def bootstrap(path: str = DEFAULT_PATH) -> bool:
         # Las instalaciones nuevas arrancan en inglés; las que ya existían, cuya
         # configuración no dice nada, siguen en español.
         "language": _env("LANG", "en"),
+        "update_check": _env("UPDATE_CHECK", "1") not in ("0", "false", "no"),
         # Cuándo unos vídeos perdidos pasan de advertencia a problema.
         "health": {
             "many": int(_env("FAIL_MANY", "10")),
@@ -151,6 +152,8 @@ class Config:
     language: str = i18n.SOURCE
     # «share/ruta» de la base de Frigate, si no está donde se la busca.
     frigate_db: str = ""
+    # Preguntar una vez al día a GitHub si hay versión nueva.
+    update_check: bool = True
     _raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -271,6 +274,7 @@ def load(path: str = DEFAULT_PATH) -> Config:
                   health=Thresholds.from_dict(raw.get("health")),
                   language=i18n.set_language(raw.get("language", i18n.SOURCE)),
                   frigate_db=s.get("frigate_db", ""),
+                  update_check=bool(raw.get("update_check", True)),
                   _raw=raw)
     apply_env_password(cfg, path)
     return cfg

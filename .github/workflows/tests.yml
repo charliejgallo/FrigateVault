@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -22,3 +23,5 @@ jobs:
       - run: pip install -r requirements.txt
       # The SMB integration tests skip themselves without config.local.json.
       - run: python -m unittest discover -s tests
+      - name: Check the app store manifest
+        run: docker compose -f Apps/FrigateVault/docker-compose.yml config -q

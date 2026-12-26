@@ -58,7 +58,7 @@ class TestAnuncio(unittest.TestCase):
     def test_publica_todas_las_entidades(self):
         p = Publicador()
         n = HaDiscovery(p).announce()
-        self.assertEqual(n, len(SENSORS) + len(BINARY_SENSORS))
+        self.assertEqual(n, len(SENSORS) + len(BINARY_SENSORS) + 1)       # y la versión
         self.assertTrue(all("/config" in t for t in p.mensajes))
 
     def test_las_entidades_comparten_dispositivo(self):
@@ -72,7 +72,9 @@ class TestAnuncio(unittest.TestCase):
         """Un topic por sensor multiplicaría el tráfico sin ganar nada."""
         p = Publicador()
         HaDiscovery(p).announce()
-        topics = {json.loads(v)["state_topic"] for v in p.mensajes.values()}
+        # La versión va aparte: Home Assistant le pide otro formato.
+        topics = {json.loads(v)["state_topic"] for t, v in p.mensajes.items()
+                  if "/update/" not in t}
         self.assertEqual(topics, {"frigatevault/state"})
 
     def test_identificadores_unicos(self):

@@ -156,6 +156,28 @@ Details that matter:
 - Warnings are announced once. Problems are repeated every six hours, and both are
   announced again when they clear.
 
+## Updates
+
+FrigateVault does not update itself. Replacing its own container would need the
+Docker socket, which is full control of the NAS, for a service that otherwise runs
+without privileges.
+
+ZimaOS already does it. It looks up the `store_app_id` of an installed app in its
+app stores and compares the image tags. If they differ it offers an update, which
+replaces the image and keeps environment, ports and volumes. A store is a zip with an
+`Apps/` folder, so this repository is one.
+
+ZimaOS undoes an update when the download fails, but not when the new version starts
+badly. That is why the database is copied before a new version first opens it. The
+copy is named after the version that arrives, not the date: if that version crashes
+in a loop, the first copy, the good one, is never overwritten.
+
+**To release a version**, change `frigatevault/version.py`, add its section to
+`CHANGELOG.md`, commit, and push a tag such as `v1.2.0`. The workflow runs the tests,
+publishes the image, creates the release and, last, changes the tag in
+`Apps/FrigateVault/docker-compose.yml`. In any other order ZimaOS could offer an image
+that does not exist yet.
+
 ## Smaller lessons
 
 - **A broad `missing_ok` turns a network failure into missing videos.** "Does not

@@ -1,10 +1,10 @@
-# Template for ZimaOS / CasaOS "Install a customized app".
-# Copy it to casaos-app.yml (ignored by git) and replace CHANGE_ME, the
-# addresses and NAS_IP: CasaOS does not read .env, so values go in literally.
+# What ZimaOS and CasaOS read when this repository is added as an app store. They
+# offer an update when the image tag here differs from the installed one, so the tag
+# is changed by the release workflow, once the image is published. Not by hand.
 name: frigatevault
 services:
   frigatevault:
-    image: localhost:5000/frigatevault:latest
+    image: ghcr.io/charliejgallo/frigatevault:1.0.0
     container_name: frigatevault
     restart: unless-stopped
     logging:
@@ -21,15 +21,15 @@ services:
       PUID: '999'
       PGID: '1000'
       FV_LANG: en
-      FV_SMB_HOST: 192.0.2.10
+      FV_SMB_HOST: ''
       FV_SMB_SHARE: media
-      FV_SMB_USER: CHANGE_ME
-      FV_SMB_PASS: CHANGE_ME
+      FV_SMB_USER: ''
+      FV_SMB_PASS: ''
       FV_FRIGATE_ROOT: frigate
-      FV_MQTT_HOST: 192.0.2.10
+      FV_MQTT_HOST: ''
       FV_MQTT_PORT: '1883'
-      FV_MQTT_USER: CHANGE_ME
-      FV_MQTT_PASS: CHANGE_ME
+      FV_MQTT_USER: ''
+      FV_MQTT_PASS: ''
       FV_MQTT_TOPIC: frigate/events
       FV_EXCLUDE_CAMERAS: ''
       FV_KEEP_SNAPSHOTS: '1'
@@ -42,7 +42,7 @@ services:
       FV_MAX_GIB: '3072'
       FV_DROPBOX_ENABLED: '1'
       FV_HA_ENABLED: '1'
-      FV_PASSWORD: CHANGE_ME
+      FV_PASSWORD: ''
     volumes:
     - type: bind
       source: /DATA/AppData/frigatevault
@@ -64,6 +64,10 @@ services:
         description:
           en_US: SMB password
           es_ES: Contraseña SMB
+      - container: FV_MQTT_HOST
+        description:
+          en_US: MQTT broker. Empty = same address as FV_SMB_HOST.
+          es_ES: Broker MQTT. Vacío = la misma dirección que FV_SMB_HOST.
       - container: FV_MQTT_USER
         description:
           en_US: MQTT username of Frigate's broker
@@ -115,12 +119,14 @@ services:
 x-casaos:
   architectures:
   - amd64
+  - arm64
+  id: io.github.charliejgallo.frigatevault
   main: frigatevault
   author: charliejgallo
   developer: charliejgallo
   category: Media
   hostname: ''
-  icon: http://NAS_IP:8723/icon.svg
+  icon: https://cdn.jsdelivr.net/gh/charliejgallo/FrigateVault@main/frigatevault/web/icon.svg
   index: /
   is_uncontrolled: false
   port_map: '8723'
@@ -168,17 +174,21 @@ x-casaos:
       '
   tips:
     before_install:
-      en_US: 'The image must be built on the NAS first (sudo ./install-zimaos.sh build).
+      en_US: |
+        Use the custom install, because there are values to fill in first:
 
-        You will need the SMB credentials of your Home Assistant server and its
+        - FV_SMB_HOST, FV_SMB_USER and FV_SMB_PASS: the Samba share of your Home Assistant server.
+        - FV_MQTT_USER and FV_MQTT_PASS: its MQTT user.
+        - FV_PASSWORD: a password for the panel. Without it, anyone on your network can watch your cameras.
+        - The /archive volume: a folder on your big disk, never on /DATA.
 
-        MQTT user. Dropbox is optional and gets authorized later from the panel.
+        Step by step: https://github.com/charliejgallo/FrigateVault/blob/main/docs/INSTALL.md
+      es_ES: |
+        Usa la instalación personalizada, porque antes hay que rellenar unos datos:
 
-        '
-      es_ES: 'La imagen tiene que estar construida en el NAS (sudo ./install-zimaos.sh build).
+        - FV_SMB_HOST, FV_SMB_USER y FV_SMB_PASS: la carpeta Samba de tu servidor de Home Assistant.
+        - FV_MQTT_USER y FV_MQTT_PASS: su usuario de MQTT.
+        - FV_PASSWORD: una contraseña para el panel. Sin ella, cualquiera en tu red puede ver tus cámaras.
+        - El volumen /archive: una carpeta en el disco grande, nunca en /DATA.
 
-        Necesitas las credenciales SMB del servidor de Home Assistant y su usuario
-
-        de MQTT. Dropbox es opcional y se autoriza después desde el panel.
-
-        '
+        Paso a paso (en inglés): https://github.com/charliejgallo/FrigateVault/blob/main/docs/INSTALL.md

@@ -2,7 +2,8 @@ name: frigatevault
 
 services:
   frigatevault:
-    image: frigatevault:latest
+    # install-zimaos.sh sets FV_IMAGE to the one it builds.
+    image: ${FV_IMAGE:-ghcr.io/charliejgallo/frigatevault:latest}
     container_name: frigatevault
     restart: unless-stopped
 
@@ -20,6 +21,8 @@ services:
 
     environment:
       FV_LANG: ${FV_LANG:-en}
+      # Ask GitHub once a day whether there is a new version.
+      FV_UPDATE_CHECK: ${FV_UPDATE_CHECK:-1}
       # Panel password. Used only while none is set; stored hashed.
       FV_PASSWORD: ${FV_PASSWORD:-}
 

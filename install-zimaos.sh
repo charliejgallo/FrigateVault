@@ -29,6 +29,9 @@ ACTION=${1:-up}
 export DOCKER_CONFIG="${DOCKER_CONFIG:-/DATA/AppData/.docker}"
 mkdir -p "$DOCKER_CONFIG" 2>/dev/null || true
 
+# This script always runs what it builds, not the published image.
+export FV_IMAGE=frigatevault:latest
+
 compose() {
     if docker compose version >/dev/null 2>&1; then
         docker compose "$@"

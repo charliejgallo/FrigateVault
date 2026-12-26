@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from .auth import COOKIE, SessionStore, Throttle, verify_password
 
 from . import config as cfgmod
+from . import backup
 from . import browse as browsemod
 from . import i18n
 from . import media as mediamod
@@ -36,6 +37,7 @@ from .i18n import tr
 from .recovery import StalePlan
 from .service import Service
 from .smb import SmbClient, SmbError
+from .version import VERSION
 
 log = logging.getLogger(__name__)
 
@@ -152,11 +154,13 @@ class AuthCodeIn(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg = cfgmod.load(_state["config_path"])
+    backup.before_upgrade(cfg, _state["config_path"])      # antes de abrir la base
     svc = Service(cfg, workers=_state.get("workers", 3),
                   dry_run=_state.get("dry_run", False))
     svc.start()
+    svc.store.set_state(backup.CLAVE, VERSION)
     _state["service"] = svc
-    log.info("servicio arrancado")
+    log.info("servicio arrancado, versión %s", VERSION)
     try:
         yield
     finally:

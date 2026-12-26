@@ -37,6 +37,8 @@ from .retention import Purger
 from .media import ThumbCache
 from .simulator import Simulator
 from .smb import SmbClient, SmbError
+from .updates import UpdateChecker
+from .version import VERSION
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +88,7 @@ class Service:
 
         cfg.settings.dry_run = dry_run
         self.store = dbm.Store(cfg.db_path)
+        self.updates = UpdateChecker(self.store, enabled=cfg.update_check)
         self.smb = SmbClient(cfg.smb)
         self.pipeline = Pipeline(self.smb, self.store, cfg.video_filter, cfg.settings)
         self.listener: EventListener | None = None
@@ -153,6 +156,9 @@ class Service:
             t = threading.Thread(target=self._purge_loop, name="purger", daemon=True)
             t.start()
             self._threads.append(t)
+        t = threading.Thread(target=self._update_loop, name="updates", daemon=True)
+        t.start()
+        self._threads.append(t)
         will = (Will(topic=f"{self.cfg.ha_node_id}/availability")
                 if self.cfg.ha_enabled else None)
         self.listener = EventListener(self.cfg.mqtt, self._on_event, will=will)
@@ -161,7 +167,8 @@ class Service:
         if self.cfg.ha_enabled:
             self.ha = HaDiscovery(self.listener.publish,
                                   prefix=self.cfg.ha_discovery_prefix,
-                                  node_id=self.cfg.ha_node_id)
+                                  node_id=self.cfg.ha_node_id, version=VERSION,
+                                  updates=self.cfg.update_check)
         t = threading.Thread(target=self._ha_loop, name="ha", daemon=True)
         t.start()
         self._threads.append(t)
@@ -215,6 +222,13 @@ class Service:
             sonda.run()
             if self._stop.wait(interval):
                 break
+
+    def _update_loop(self, interval: float = 60.0) -> None:
+        while not self._stop.wait(interval):
+            try:
+                self.updates.step()
+            except Exception:  # noqa: BLE001
+                log.exception("fallo mirando si hay versión nueva")
 
     def _check_archive(self) -> None:
         self.disk.check()
@@ -390,6 +404,7 @@ class Service:
             self.alerts.update(st, prev)
             if self.ha and st["mqtt"]["connected"]:
                 self.ha.publish_state(estado)
+                self.ha.publish_update(st["update"])
                 self.last_ha_publish = time.time()
             return estado
 
@@ -576,6 +591,7 @@ class Service:
             "nas": self.nas_probe.as_dict() | disk(self.cfg.settings.archive_dir)
                    | {"wrong_disk": self.disk.wrong},
             "recovery": self.recovery.status(),
+            "update": self.updates.status(),
             "alerts": self.alerts.current,
             "last_purge": self.last_purge,
             "last_upload": self.last_upload,

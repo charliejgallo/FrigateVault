@@ -1,0 +1,17 @@
+# Changelog
+
+The section of each version is published as its release notes.
+
+## 1.0.0
+
+First numbered version. It has been archiving one house since September 2026.
+
+- Archives every Frigate event to the NAS, with an optional copy on Dropbox.
+- Retention by age and by space, with a simulator that prices your filters.
+- Web panel with event browser and player, in English, Spanish and Portuguese.
+- Home Assistant entities through MQTT Discovery.
+- Recovers the events that happened while the NAS was off, from Frigate's database.
+- Stops writing if the archive disk is not mounted, instead of filling the system disk.
+- Can be installed and updated as a ZimaOS app store. The panel and Home Assistant
+  show when there is a new version.
+- Backs up its database before the first start of each version.

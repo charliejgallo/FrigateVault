@@ -1,0 +1,75 @@
+# Pushing a tag such as v1.2.0 publishes that version, in this order: tests, image,
+# GitHub release, app store manifest. The manifest goes last because ZimaOS offers the
+# update as soon as it changes, and by then the image must exist.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/charliejgallo/frigatevault
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  publish:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag, the code and the changelog agree
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          grep -qxF "VERSION = \"$VERSION\"" frigatevault/version.py
+          awk -v v="$VERSION" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > /tmp/notes.md
+          grep -q '[^[:space:]]' /tmp/notes.md
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and try the image
+        run: |
+          docker buildx build --load --cache-to type=local,dest=/tmp/cache -t fv-test .
+          docker run -d --name fv -p 8723:8723 -e FV_SMB_HOST=127.0.0.1 fv-test
+          for i in $(seq 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:8723/ && ok=1 && break
+            sleep 1
+          done
+          docker logs fv
+          [ -n "$ok" ]
+          docker exec fv ffmpeg -hide_banner -version | head -1
+
+      - name: Publish the image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --cache-from type=local,src=/tmp/cache \
+            --label org.opencontainers.image.version="$VERSION" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+
+      - name: Create the GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "FrigateVault $VERSION" --notes-file /tmp/notes.md
+
+      - name: Offer it in the app store
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+          sed -i -E "s#(image: $IMAGE):.*#\1:$VERSION#" Apps/FrigateVault/docker-compose.yml
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "App store: offer $VERSION"
+          git push origin main

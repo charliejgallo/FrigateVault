@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from . import health as healthmod
 from . import i18n
 from .i18n import N_, tr
+from .version import VERSION
 
 log = logging.getLogger(__name__)
 
@@ -78,14 +79,17 @@ BINARY_SENSORS = [
      "mdi:transit-connection-variant"),
 ]
 
+UPDATE = ("version", "version", N_("Versión"))
+
 
 class HaDiscovery:
     def __init__(self, publish, *, prefix: str = DISCOVERY_PREFIX, node_id: str = NODE_ID,
-                 version: str = "1.0"):
+                 version: str = VERSION, updates: bool = True):
         self.publish = publish          # callable(topic, payload, retain=…)
         self.prefix = prefix.strip("/")
         self.node = node_id
         self.version = version
+        self.updates = updates
         self.announced = False
 
     # -- topics ------------------------------------------------------------
@@ -93,6 +97,10 @@ class HaDiscovery:
     @property
     def state_topic(self) -> str:
         return f"{self.node}/state"
+
+    @property
+    def update_topic(self) -> str:
+        return f"{self.node}/update"
 
     @property
     def availability_topic(self) -> str:
@@ -164,6 +172,23 @@ class HaDiscovery:
                             json.dumps(cfg, ensure_ascii=False), retain=True):
                 n += 1
 
+        if self.updates:
+            # Sin `command_topic`: Home Assistant enseña que hay versión nueva,
+            # pero instalarla es cosa de ZimaOS.
+            cfg = {
+                "name": tr(UPDATE[2]),
+                "unique_id": f"{self.node}_{UPDATE[0]}",
+                "object_id": self._object_id(*UPDATE[:2]),
+                "default_entity_id": f"update.{self._object_id(*UPDATE[:2])}",
+                "state_topic": self.update_topic,
+                "availability_topic": self.availability_topic,
+                "entity_category": "diagnostic",
+                "device": self._device(),
+            }
+            if self.publish(f"{self.prefix}/update/{self.node}/{UPDATE[0]}/config",
+                            json.dumps(cfg, ensure_ascii=False), retain=True):
+                n += 1
+
         self.announced = n > 0
         if self.announced:
             log.info("publicados %d sensores en Home Assistant", n)
@@ -176,12 +201,22 @@ class HaDiscovery:
         for key, *_ in BINARY_SENSORS:
             self.publish(f"{self.prefix}/binary_sensor/{self.node}/{key}/config",
                          "", retain=True)
+        self.publish(f"{self.prefix}/update/{self.node}/{UPDATE[0]}/config", "", retain=True)
 
     # -- estado ------------------------------------------------------------
 
     def publish_state(self, estado: dict) -> bool:
         return self.publish(self.state_topic, json.dumps(estado, ensure_ascii=False),
                             retain=True)
+
+    def publish_update(self, u: dict) -> bool:
+        if not self.updates:
+            return False
+        return self.publish(self.update_topic, json.dumps({
+            "installed_version": u["current"], "latest_version": u["latest"],
+            "title": "FrigateVault", "release_url": u["url"],
+            "release_summary": u["notes"][:255],        # el tope de Home Assistant
+        }, ensure_ascii=False), retain=True)
 
 
 def build_state(status: dict, forecast: dict, hoy: dict) -> dict:

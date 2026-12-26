@@ -114,6 +114,7 @@ async function cargarEstado() {
   pintarFallidos(s.failures);
   $('#disco-card').hidden = !s.nas.wrong_disk;
   pintarRecuperacion(s.recovery);
+  pintarVersion(s.update);
 
   const g = $('#estado'); g.innerHTML = '';
   g.appendChild(stat(T('eventos procesados'), c.processed,
@@ -232,6 +233,7 @@ async function cargarEstado() {
       s.failures.reviewed ? T('{0} revisados', s.failures.reviewed) : ''],
     [T('Errores'), c.errors, (c.last_error || '').slice(0, 80)],
     [T('En marcha desde hace'), dias(s.uptime / 86400), ''],
+    [T('Versión'), s.update.current, s.update.available ? T('hay una nueva: {0}', s.update.latest) : ''],
   ];
   if (s.last_purge && s.last_purge.at) {
     filas.push([T('Última purga'), T('{0} borrados', s.last_purge.deleted),
@@ -554,6 +556,15 @@ $('#purga-apply').onclick = async () => {
     cargarPurga(); cargarEstado();
   } catch (e) { alert(T('Error: {0}', e.message)); }
 };
+
+// -- versión nueva ----------------------------------------------------------
+function pintarVersion(u) {
+  $('#version-card').hidden = !u.available;
+  if (!u.available) return;
+  $('#version-sub').textContent = T('{0}, y tienes la {1}', u.latest, u.current);
+  $('#version-notas').textContent = u.notes;
+  $('#version-enlace').href = u.url;
+}
 
 // -- avisos e informe ------------------------------------------------------
 function pintarAvisos(lista) {

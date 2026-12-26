@@ -3,6 +3,10 @@
 # using the CPU and not using it.
 FROM python:3.13-slim
 
+LABEL org.opencontainers.image.source="https://github.com/charliejgallo/FrigateVault" \
+      org.opencontainers.image.description="Long-term archive for Frigate events" \
+      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     FV_CONFIG=/config/config.json \

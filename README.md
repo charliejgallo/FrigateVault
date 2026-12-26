@@ -15,7 +15,7 @@ optional second copy on Dropbox.
 - **Read-only on the source.** It never writes to or deletes from Frigate.
 - **Retention by age and by space**, whichever comes first, with a simulator that
   prices any set of filters using your own history.
-- **Web panel** with an event browser and player, and **19 Home Assistant
+- **Web panel** with an event browser and player, and **20 Home Assistant
   entities** through MQTT Discovery.
 - **Recovers what it missed**: compares Frigate's database with the archive and
   fetches the events that happened while the NAS was off.
@@ -63,12 +63,19 @@ The reasoning and the measurements behind it are in
 
 ## Install on ZimaOS
 
-```bash
-cp .env.example .env         # fill in the SMB and MQTT credentials
-sudo ./install-zimaos.sh     # builds the image and starts the container
+Add this repository as a source in the ZimaOS app store, and install FrigateVault
+with the custom install, to fill in the SMB and MQTT credentials:
+
+```
+https://github.com/charliejgallo/FrigateVault/archive/refs/heads/main.zip
 ```
 
-The panel is then at `http://<nas-ip>:8723`. The step-by-step guide for a
+New [releases](https://github.com/charliejgallo/FrigateVault/releases) then show up in
+ZimaOS as updates. It can also be built on the NAS with `install-zimaos.sh`, and other
+Docker hosts can use `docker-compose.yml`, which pulls
+`ghcr.io/charliejgallo/frigatevault`.
+
+The panel is at `http://<nas-ip>:8723`. The step-by-step guide for a
 ZimaBoard, starting with what to prepare in Home Assistant, is in
 [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -131,6 +138,7 @@ dashboard or in an automation:
 | `sensor.frigatevault_unsynced_videos` | Videos not synced, reviewed or not |
 | `binary_sensor.frigatevault_problem` | On only for real problems |
 | `binary_sensor.frigatevault_mqtt` | Connection with Frigate |
+| `update.frigatevault_version` | Whether there is a new version |
 
 If the MQTT broker itself is down, FrigateVault cannot reach Home Assistant
 either: its entities become `unavailable`. Alert on that too.
@@ -225,6 +233,8 @@ itself without `config.local.json`.
 | `dropbox.py`, `dropbox_sync.py` | PKCE authorization, uploads, queue and retention |
 | `recovery.py`, `frigate_db.py` | Finds missed events in Frigate's database |
 | `disk_mark.py` | Checks that the archive is on its own disk |
+| `updates.py`, `version.py` | Looks for a new release once a day |
+| `backup.py` | Copies the database before a new version opens it |
 | `i18n.py`, `web/i18n/` | Languages |
 | `browse.py`, `media.py` | Event browser and thumbnails |
 | `api.py`, `web/` | Panel |
