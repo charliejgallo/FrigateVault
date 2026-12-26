@@ -233,7 +233,8 @@ async function cargarEstado() {
       s.failures.reviewed ? T('{0} revisados', s.failures.reviewed) : ''],
     [T('Errores'), c.errors, (c.last_error || '').slice(0, 80)],
     [T('En marcha desde hace'), dias(s.uptime / 86400), ''],
-    [T('Versión'), s.update.current, s.update.available ? T('hay una nueva: {0}', s.update.latest) : ''],
+    [T('Versión'), s.update.current, s.update.available ? T('hay una nueva: {0}', s.update.latest)
+      : s.update.checked_at ? T('al día, comprobado el {0}', fecha(s.update.checked_at)) : ''],
   ];
   if (s.last_purge && s.last_purge.at) {
     filas.push([T('Última purga'), T('{0} borrados', s.last_purge.deleted),

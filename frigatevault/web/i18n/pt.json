@@ -272,6 +272,7 @@
   "activo": "ativo",
   "advertencia": "advertência",
   "al día": "em dia",
+  "al día, comprobado el {0}": "em dia, verificado em {0}",
   "al máximo configurado": "no máximo configurado",
   "antigüedad": "idade",
   "archivado": "arquivado",

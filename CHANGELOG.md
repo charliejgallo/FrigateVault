@@ -2,6 +2,10 @@
 
 The section of each version is published as its release notes.
 
+## 1.0.1
+
+- The Health table says whether the version is up to date, and when that was checked.
+
 ## 1.0.0
 
 First numbered version. It has been archiving one house since September 2026.

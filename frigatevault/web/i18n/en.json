@@ -272,6 +272,7 @@
   "activo": "active",
   "advertencia": "warning",
   "al día": "up to date",
+  "al día, comprobado el {0}": "up to date, checked on {0}",
   "al máximo configurado": "at the configured maximum",
   "antigüedad": "age",
   "archivado": "archived",
