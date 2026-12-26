@@ -29,6 +29,7 @@ services:
       FV_SMB_USER: ${FV_SMB_USER:?missing in .env}
       FV_SMB_PASS: ${FV_SMB_PASS:?missing in .env}
       FV_FRIGATE_ROOT: ${FV_FRIGATE_ROOT:-frigate}
+      FV_FRIGATE_DB: ${FV_FRIGATE_DB:-}
 
       # -- Detection: Frigate's MQTT -----------------------------------------
       FV_MQTT_HOST: ${FV_MQTT_HOST:-${FV_SMB_HOST}}

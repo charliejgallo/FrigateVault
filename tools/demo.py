@@ -27,6 +27,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 from frigatevault import api, config, service  # noqa: E402
 from frigatevault.dropbox import Tokens  # noqa: E402
+from frigatevault.mqtt import Event  # noqa: E402
 
 ART = os.path.join(ROOT, "tools", "demo")
 DAY, GIB = 86400.0, 1024 ** 3
@@ -192,6 +193,24 @@ def build(tmp, lang, days):
     api.shutil = SimpleNamespace(disk_usage=lambda _: SimpleNamespace(
         free=int(5.9 * 1024 * GIB), used=int(2.1 * 1024 * GIB), total=8 * 1024 * GIB))
     api._state.update(service=svc, config_path=path)
+
+    # A few events that happened while the NAS was "off", for the recovery card.
+    off = now - 1.6 * DAY
+    svc.recovery.heartbeat(now=off)
+    svc.recovery.heartbeat(now=off + 5.2 * 3600)
+    rnd = random.Random(7)
+    missing = [Event(f"{off + 400 * i:.6f}-off{i}", rnd.choice(["Driveway", "Front door", "Patio"]),
+                     "person", off + 400 * i, off + 400 * i + rnd.randint(8, 40), 0.8, True, True)
+               for i in range(46)]
+
+    def events(since, until):
+        with svc.store._lock:
+            known = [Event(r["event_id"], r["camera"], r["label"], r["start_time"], r["end_time"],
+                           0.8, True, True) for r in svc.store.conn.execute(
+                "SELECT * FROM events WHERE start_time >= ? AND start_time < ?", (since, until))]
+        return known + [e for e in missing if since <= e.start_time < until]
+
+    svc.recovery.frigate.events = events
 
 
 if __name__ == "__main__":

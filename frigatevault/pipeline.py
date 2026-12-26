@@ -85,6 +85,8 @@ class Pipeline:
         # Quien lo monte puede decir si ahora mismo hay algo caído alrededor
         # (share o NAS). Devuelve el motivo, o None si todo responde.
         self.infra_check: Callable[[], str | None] | None = None
+        # Lanza si el archivo no está en su disco. Se mira antes de escribir.
+        self.archive_check: Callable[[], None] | None = None
 
     # -- snapshots ---------------------------------------------------------
 
@@ -197,6 +199,8 @@ class Pipeline:
                                  has_clip=ev.has_clip)
         previo = self.store.event_error(ev.event_id) if retry and self.store else ""
         try:
+            if self.archive_check and not self.s.dry_run:
+                self.archive_check()
             if acepta:
                 self._archive_video(ev, out)
                 if out.skipped == SIN_GRABACION and previo and ev.has_clip:

@@ -31,7 +31,9 @@ from . import i18n
 from . import media as mediamod
 from .dropbox import DropboxAuthError, DropboxError, authorize_url, pkce_pair
 from .filters import VideoFilter
+from .frigate_db import FrigateDbError
 from .i18n import tr
+from .recovery import StalePlan
 from .service import Service
 from .smb import SmbClient, SmbError
 
@@ -109,6 +111,15 @@ class ConfigIn(BaseModel):
     filter: FilterIn = Field(default_factory=FilterIn)
     health: HealthIn | None = None     # None = dejar los que hay
     language: str | None = None
+
+
+class ScanIn(BaseModel):
+    days: float = Field(0.0, ge=0)     # 0 = todo lo que Frigate conserve
+    since_gap: bool = False
+
+
+class RecoverIn(BaseModel):
+    id: int
 
 
 class PurgeIn(BaseModel):
@@ -748,12 +759,46 @@ def put_config(body: ConfigIn) -> dict:
     return _config_out(cfg)
 
 
+# -- recuperar lo que falta ------------------------------------------------
+
+@app.post("/api/recover/scan")
+def recover_scan(body: ScanIn) -> dict:
+    """Qué tiene Frigate que aquí falte. No trae nada."""
+    try:
+        return service().scan_missing(days=body.days, since_gap=body.since_gap)
+    except FrigateDbError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.post("/api/recover")
+def recover(body: RecoverIn) -> dict:
+    try:
+        return {"queued": service().recover(body.id)}
+    except StalePlan:
+        raise HTTPException(409, tr("vuelve a mirar qué falta antes de recuperar"))
+
+
+@app.post("/api/disk/accept")
+def disk_accept() -> dict:
+    """Dar por bueno el disco que hay: se cambió a propósito."""
+    svc = service()
+    try:
+        svc.disk.accept()
+    except OSError as e:
+        raise HTTPException(500, str(e))
+    svc.nas_probe.run()
+    svc.tick()
+    return svc.nas_probe.as_dict()
+
+
 # -- purga -----------------------------------------------------------------
 
 @app.post("/api/purge")
 def purge(body: PurgeIn) -> dict:
     """Simula por defecto. Solo borra si se pide explícitamente."""
     svc = service()
+    if body.apply and not svc.nas_probe.run():
+        raise HTTPException(503, tr("el NAS no responde ({0})", svc.nas_probe.error))
     p = svc.purger()
     plan = p.plan()
     salida = {

@@ -23,6 +23,16 @@
 <main>
   <section id="resumen" class="on">
     <div id="avisos"></div>
+    <div class="card" id="disco-card" hidden>
+      <h2>El disco del archivo no es el de siempre</h2>
+      <p class="note" style="margin-top:-6px">No se escribe ni se borra nada hasta
+        resolverlo. Lo normal es que el disco grande no esté montado: compruébalo en
+        el NAS y reinicia FrigateVault. Los eventos quedan en espera.</p>
+      <div class="row">
+        <button class="ghost" id="disco-aceptar">Es otro disco a propósito: usarlo</button>
+        <span id="disco-estado" class="note" style="margin:0"></span>
+      </div>
+    </div>
     <div class="card" id="fallidos-card" hidden>
       <h2>Vídeos sin sincronizar <span class="sub" id="fallidos-sub"></span></h2>
       <div class="wrap"><table id="fallidos"></table></div>
@@ -78,6 +88,26 @@
         <h2>Salud <span class="sub" id="salud-sub"></span></h2>
         <div id="salud-detalle"></div>
       </div>
+    </div>
+
+    <div class="card">
+      <h2>Recuperar lo que falta <span class="sub" id="rec-sub"></span></h2>
+      <p class="note" style="margin-top:-6px">Compara lo que Frigate todavía guarda con
+        lo archivado, y trae lo que falte: lo que ocurrió con el NAS apagado o durante
+        un reinicio.</p>
+      <div class="row">
+        <select id="rec-periodo" style="width:auto">
+          <option value="parada" hidden>desde la última parada</option>
+          <option value="1">último día</option>
+          <option value="3" selected>últimos 3 días</option>
+          <option value="7">últimos 7 días</option>
+          <option value="0">todo lo que conserve Frigate</option>
+        </select>
+        <button class="ghost" id="rec-mirar">Mirar qué falta</button>
+        <button class="act" id="rec-traer" hidden>Recuperar</button>
+        <span id="rec-estado" class="note" style="margin:0"></span>
+      </div>
+      <div class="wrap" style="margin-top:14px"><table id="rec-tabla"></table></div>
     </div>
   </section>
 

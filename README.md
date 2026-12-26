@@ -17,6 +17,8 @@ optional second copy on Dropbox.
   prices any set of filters using your own history.
 - **Web panel** with an event browser and player, and **19 Home Assistant
   entities** through MQTT Discovery.
+- **Recovers what it missed**: compares Frigate's database with the archive and
+  fetches the events that happened while the NAS was off.
 - **Tells a lost video from a broken system** (see [Health](#health)).
 - **English, Spanish and Portuguese** (see [Languages](#languages)).
 
@@ -161,6 +163,10 @@ exact path**. There are no directory sweeps and no patterns. Every path is
 resolved and checked to be inside the archive first, directories are only removed
 with `rmdir`, and nothing is purged while the disk is not responding.
 
+A small file marks the archive disk. If the NAS starts without that disk mounted,
+the folder would still exist, empty, on the system disk: FrigateVault notices the
+mark is missing, writes and deletes nothing, and reports a problem.
+
 Starred events are never purged. Dropbox must always keep less than the NAS, so
 the NAS can never delete something that only existed in the cloud.
 
@@ -217,6 +223,8 @@ itself without `config.local.json`.
 | `retention.py` | Purge by age and space, forecast, reconciliation |
 | `simulator.py` | Prices a set of filters with your own history |
 | `dropbox.py`, `dropbox_sync.py` | PKCE authorization, uploads, queue and retention |
+| `recovery.py`, `frigate_db.py` | Finds missed events in Frigate's database |
+| `disk_mark.py` | Checks that the archive is on its own disk |
 | `i18n.py`, `web/i18n/` | Languages |
 | `browse.py`, `media.py` | Event browser and thumbnails |
 | `api.py`, `web/` | Panel |
@@ -228,7 +236,7 @@ including personal projects, study and research. Commercial use needs a separate
 license from the author.
 
 Dependencies are installed separately and keep their own licenses: MIT, BSD,
-Apache-2.0, MPL-2.0 (certifi) and PSF-2.0; paho-mqtt is used under its BSD option.
+Apache-2.0, MPL-2.0 (certifi), PSF-2.0 and any OSI license (apsw); paho-mqtt is used under its BSD option.
 ffmpeg (LGPL/GPL) runs as a separate program and is not part of this repository.
 Anyone distributing a built Docker image must also meet the licenses of what is
 inside it, ffmpeg's in particular.

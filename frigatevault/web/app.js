@@ -112,6 +112,8 @@ async function cargarEstado() {
     severity: i.level === 'problema' ? 'grave' : 'aviso' }))
     .concat((s.alerts || []).filter((a) => a.key === 'purga_cerca')));
   pintarFallidos(s.failures);
+  $('#disco-card').hidden = !s.nas.wrong_disk;
+  pintarRecuperacion(s.recovery);
 
   const g = $('#estado'); g.innerHTML = '';
   g.appendChild(stat(T('eventos procesados'), c.processed,
@@ -252,6 +254,70 @@ async function cargarEstado() {
     ], met.skip_reasons);
   }
 }
+
+// -- disco y recuperación --------------------------------------------------
+$('#disco-aceptar').onclick = async () => {
+  if (!confirm(T('FrigateVault empezará a archivar en el disco que hay ahora. Hazlo solo si lo cambiaste a propósito. ¿Continuar?'))) return;
+  try {
+    const r = await post('/api/disk/accept');
+    $('#disco-estado').textContent = r.error;
+  } catch (e) { $('#disco-estado').textContent = e.message; }
+  cargarEstado();
+};
+
+let recPlan = null;
+
+function pintarRecuperacion(r) {
+  const op = $('#rec-periodo option[value=parada]');
+  if (r.gap && op.hidden) $('#rec-periodo').value = 'parada';
+  if (!r.gap && !op.hidden && $('#rec-periodo').value === 'parada') $('#rec-periodo').value = '3';
+  op.hidden = !r.gap;
+  $('#rec-sub').textContent = r.pending
+    ? T('recuperando: faltan {0} de {1}', r.pending, Math.max(r.pending, r.last ? r.last.events : 0))
+    : r.gap ? T('no se escuchó a Frigate del {0} al {1}', fecha(r.gap.from), fecha(r.gap.to)) : '';
+}
+
+function olvidarPlan() {
+  recPlan = null;
+  $('#rec-traer').hidden = true;
+  $('#rec-tabla').innerHTML = '';
+  $('#rec-estado').textContent = '';
+}
+$('#rec-periodo').onchange = olvidarPlan;
+
+$('#rec-mirar').onclick = async () => {
+  const p = $('#rec-periodo').value, b = $('#rec-mirar'), nota = $('#rec-estado');
+  olvidarPlan();
+  b.disabled = true;
+  nota.textContent = T('comparando con Frigate…');
+  try {
+    const r = await post('/api/recover/scan', p === 'parada' ? { since_gap: true } : { days: Number(p) });
+    if (!r.missing) {
+      nota.textContent = T('no falta nada: los {0} eventos de Frigate están registrados', r.found);
+      return;
+    }
+    recPlan = r;
+    nota.textContent = T('faltan {0} de {1} eventos · {2} con vídeo · unos {3}', r.missing, r.found, r.with_video, bytes(r.bytes));
+    $('#rec-traer').hidden = false;
+    tabla($('#rec-tabla'), [
+      { t: T('cámara'), v: (c) => c.camera },
+      { t: T('eventos'), n: 1, v: (c) => c.events },
+      { t: T('con vídeo'), n: 1, v: (c) => c.with_video },
+      { t: T('ocupa'), n: 1, v: (c) => bytes(c.bytes) },
+    ], r.by_camera);
+  } catch (e) { nota.textContent = e.message; } finally { b.disabled = false; }
+};
+
+$('#rec-traer').onclick = async () => {
+  if (!recPlan) return;
+  const id = recPlan.id;
+  olvidarPlan();
+  try {
+    const r = await post('/api/recover', { id });
+    $('#rec-estado').textContent = T('{0} eventos en camino; lo que Frigate ya haya borrado quedará sin vídeo', r.queued);
+  } catch (e) { $('#rec-estado').textContent = e.message; }
+  cargarEstado();
+};
 
 // -- simulador -------------------------------------------------------------
 let CAMARAS = [], estadoCam = {}, cfgActual = null;

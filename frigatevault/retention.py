@@ -30,6 +30,7 @@ import time
 from dataclasses import dataclass, field
 
 from .db import FileRow, Store
+from .disk_mark import NOMBRE as MARCA_DISCO
 from .i18n import N_, tr
 
 log = logging.getLogger(__name__)
@@ -245,8 +246,8 @@ class Purger:
         for root, _, files in os.walk(self.archive_dir):
             for f in files:
                 full = os.path.join(root, f)
-                if f.endswith(".part"):
-                    continue      # ensamblado a medias, no es un huérfano
+                if f.endswith(".part") or f == MARCA_DISCO:
+                    continue      # ensamblado a medias o la marca: no son huérfanos
                 try:
                     en_disco[os.path.relpath(full, self.archive_dir)] = os.path.getsize(full)
                 except OSError:

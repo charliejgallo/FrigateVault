@@ -16,20 +16,23 @@ import os
 import queue
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import db as dbm
 from .config import Config
+from .disk_mark import DiskMark
 from .dropbox import DropboxClient, TokenStore
 from .dropbox_sync import DropboxSync
 from . import report as reportmod
 from . import health as healthmod
 from .alerts import AlertEngine
+from .frigate_db import FrigateDb
 from .ha import HaDiscovery, build_state
 from .i18n import tr
 from .monitor import Probe, QueueGrowth, check_archive, disk
 from .mqtt import Event, EventListener, Will
 from .pipeline import Pipeline
+from .recovery import Recovery
 from .retention import Purger
 from .media import ThumbCache
 from .simulator import Simulator
@@ -87,11 +90,17 @@ class Service:
         self.pipeline = Pipeline(self.smb, self.store, cfg.video_filter, cfg.settings)
         self.listener: EventListener | None = None
 
+        self.disk = DiskMark(self.store, cfg.settings.archive_dir)
+        self.recovery = Recovery(self.store, self.pipeline, FrigateDb(
+            self._open_share, share=cfg.smb.share, root=cfg.settings.frigate_root,
+            path=cfg.frigate_db))
+
         raiz = f"{cfg.settings.frigate_root}/recordings"
         self.share_probe = Probe(lambda: self.smb.ping(raiz))
         self.nas_probe = Probe(lambda: None if self.cfg.settings.dry_run
-                               else check_archive(self.cfg.settings.archive_dir))
+                               else self._check_archive())
         self.pipeline.infra_check = self._infra_down
+        self.pipeline.archive_check = self.disk.check
         self.queue_growth = QueueGrowth()
 
         self.dropbox = DropboxClient(TokenStore(cfg.dropbox_tokens_path))
@@ -100,6 +109,7 @@ class Service:
                                remote_root=cfg.dropbox_remote_root,
                                retention_days=cfg.retention_days_dropbox,
                                workers=cfg.dropbox_workers)
+        self.dbx.archive_ok = self.disk.ok
         self.last_upload: dict = {}
         self.pkce_verifier: str = ""
         self.ha: HaDiscovery | None = None
@@ -205,6 +215,27 @@ class Service:
             sonda.run()
             if self._stop.wait(interval):
                 break
+
+    def _check_archive(self) -> None:
+        self.disk.check()
+        check_archive(self.cfg.settings.archive_dir)
+
+    def _open_share(self, share: str) -> SmbClient:
+        """Otro share del mismo servidor. Comparte la sesión del principal, así que
+        no se cierra. Sin insistir: alguno puede no existir."""
+        return SmbClient(replace(self.cfg.smb, share=share), retries=2, backoff=0.2)
+
+    def scan_missing(self, *, days: float = 0.0, since_gap: bool = False) -> dict:
+        with self._lock:
+            en_cola = set(self._inflight)
+        return self.recovery.scan(days=days, since_gap=since_gap, inflight=en_cola,
+                                  retention_days=self.cfg.retention_days_nas).as_dict()
+
+    def recover(self, plan_id: int) -> int:
+        n = self.recovery.apply(plan_id)
+        if n:
+            self._kick.set()
+        return n
 
     def _infra_down(self) -> str | None:
         """¿Hay algo caído ahora mismo que explique un fallo de archivado?"""
@@ -316,7 +347,8 @@ class Service:
                     borrando = p.running
                     if not borrando:
                         self.dropbox_purge_now.clear()
-                        proxima_purga = time.time() + (600 if p.errors else 3600)
+                        proxima_purga = time.time() + (60 if p.busy else 600 if p.errors
+                                                       else 3600)
 
                 # Encadenar tandas mientras haya trabajo y Dropbox no pida calma.
                 hizo_algo = r.uploaded or r.skipped
@@ -375,6 +407,8 @@ class Service:
                 if (self.ha and not self.ha.announced
                         and self.listener and self.listener.connected.is_set()):
                     self.ha.announce()
+                if self.listener and self.listener.connected.is_set():
+                    self.recovery.heartbeat()
                 self.tick()
             except Exception:  # noqa: BLE001
                 log.exception("fallo publicando en Home Assistant")
@@ -410,10 +444,12 @@ class Service:
         """
         from .mqtt import Event as Ev
 
+        LOTE = 100
         primera = True
+        espera = interval
         while primera or not self._stop.is_set():
             if not primera:
-                self._kick.wait(interval)
+                self._kick.wait(espera)
                 self._kick.clear()
                 if self._stop.is_set():
                     break
@@ -423,7 +459,9 @@ class Service:
                 # sentido quemar intentos en los segundos siguientes al fallo.
                 # Hueco para que un evento recién llegado lo procese la cola
                 # normal y no lo duplique este barrido.
-                filas = self.store.retryable_events(limit=100, older_than=180.0)
+                filas = self.store.retryable_events(limit=LOTE, older_than=180.0)
+                # Con mucho por recuperar, un minuto entre tandas es tiempo muerto.
+                espera = min(interval, 10.0) if len(filas) == LOTE else interval
                 nuevos = 0
                 for r in filas:
                     with self._lock:
@@ -432,7 +470,10 @@ class Service:
                     # Si Frigate avisó de que no guardaba clip se respeta; los de
                     # antes de apuntarlo (NULL) se tratan como si lo tuvieran.
                     ev = Ev(r["event_id"], r["camera"], r["label"] or "",
-                            r["start_time"], r["end_time"], 0.0, True,
+                            r["start_time"], r["end_time"],
+                            # El score no se guarda: si pasó el filtro, que no
+                            # se quede fuera ahora por no saberlo.
+                            1.0 if r["selected"] else 0.0, True,
                             r["has_clip"] != 0)
                     if not self._enqueue(ev):
                         break
@@ -532,7 +573,9 @@ class Service:
             "failures": self.store.failure_stats(burst_window=th.burst_minutes * 60),
             "last_archived_at": self.store.last_archived_at(),
             "share": self.share_probe.as_dict(),
-            "nas": self.nas_probe.as_dict() | disk(self.cfg.settings.archive_dir),
+            "nas": self.nas_probe.as_dict() | disk(self.cfg.settings.archive_dir)
+                   | {"wrong_disk": self.disk.wrong},
+            "recovery": self.recovery.status(),
             "alerts": self.alerts.current,
             "last_purge": self.last_purge,
             "last_upload": self.last_upload,

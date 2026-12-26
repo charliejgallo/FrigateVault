@@ -85,6 +85,33 @@ batch is requested, uploads carry on, and its progress is checked every few
 seconds, until nothing is expired. Dropbox reports a result per file: only what it
 confirms, or says is already gone, is marked as deleted.
 
+## Recovering what was missed
+
+MQTT does not repeat what happened while nobody was listening, and even a restart of
+a few seconds can miss an event: comparing 14 days of Frigate with the archive found
+9 missing out of 67,761, all next to a restart.
+
+Frigate has them in its SQLite database, several gigabytes in a Samba share. It is
+not downloaded: a small SQLite VFS (`apsw`) reads only the pages a query needs, over
+SMB, in 64 KiB blocks. Listing 14 days took 23 s and about 100 MB out of 5.8 GB. It
+is opened as immutable, so Frigate is never locked or written to. The price is not
+seeing the last few minutes, still in Frigate's write-ahead log.
+
+Events are matched by id, not by date, so there is no need to know when the outage
+was. What is missing is recorded as pending, and the regular sweep fetches it after
+anything new. Purged events are still on record, so they do not come back.
+
+## The right folder on the wrong disk
+
+If the NAS starts without the big disk mounted, Docker creates the missing folder on
+the system disk. Everything seems to work, until that disk fills up. Worse, every
+archived file looks deleted: the purge would close their records and the Dropbox
+queue would be skipped.
+
+The disk carries a file with an id, and the database remembers it. Before writing,
+uploading or purging, the two must match. The first time, with no id yet, the disk is
+only accepted if some of the latest files are really there.
+
 ## An outage is not a failure
 
 The incident behind the current model: the Frigate server went down while one event

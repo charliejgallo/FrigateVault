@@ -322,10 +322,25 @@ class Store:
         with self._lock:
             return self.conn.execute(
                 "SELECT * FROM events WHERE processed_at IS NULL"
-                "   AND attempts < ? AND discovered_at < ?"
+                "   AND attempts < ?"
+                # Lo recuperado de Frigate no está en ninguna cola: no hay que
+                # dejarle tiempo. Y va detrás de lo demás, que es más urgente.
+                "   AND (discovered_at < ? OR source = 'backfill')"
                 "   AND COALESCE(next_try_at, 0) <= ?"
-                " ORDER BY start_time LIMIT ?",
+                " ORDER BY COALESCE(source, '') = 'backfill', start_time LIMIT ?",
                 (max_attempts, time.time() - older_than, time.time(), limit)).fetchall()
+
+    def known_events(self, since: float, until: float) -> set[str]:
+        with self._lock:
+            return {r["event_id"] for r in self.conn.execute(
+                "SELECT event_id FROM events WHERE start_time BETWEEN ? AND ?",
+                (since, until))}
+
+    def backfill_pending(self) -> int:
+        with self._lock:
+            return self.conn.execute(
+                "SELECT COUNT(*) FROM events WHERE processed_at IS NULL"
+                " AND attempts < ? AND source = 'backfill'", (MAX_ATTEMPTS,)).fetchone()[0]
 
     def last_archived_at(self) -> float:
         """Cuándo ocurrió el último evento archivado.
@@ -506,6 +521,12 @@ class Store:
                 " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (event_id, kind, rel_path, size, sha256, event_time, gaps,
                  gap_seconds, nas_state, time.time()))
+
+    def latest_files(self, limit: int) -> list[str]:
+        with self._lock:
+            return [r["rel_path"] for r in self.conn.execute(
+                "SELECT rel_path FROM files WHERE nas_state=?"
+                " ORDER BY event_time DESC LIMIT ?", (STORED, limit))]
 
     def files_older_than(self, cutoff: float, *, state: str = STORED) -> list[FileRow]:
         with self._lock:

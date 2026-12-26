@@ -39,9 +39,10 @@ FrigateVault turns it around. Frigate always records locally and does not need t
 NAS for anything. The NAS is the one that connects, reads and keeps its own copy,
 so the two machines can start in any order.
 
-**What it does not do:** it learns about events as they happen. Whatever Frigate
-detects while the NAS is off, or while FrigateVault is stopped, stays in Frigate
-for as long as Frigate keeps it, but is not archived afterwards.
+**What happens while the NAS is off:** Frigate keeps recording locally, but
+FrigateVault does not hear about those events. When it is back, **Overview → Recover
+what is missing** compares Frigate's own database with the archive and fetches what
+is missing, as long as Frigate still has it.
 
 ### When you do not need it
 
@@ -68,7 +69,9 @@ a Home Assistant user for FrigateVault under *Settings → People → Users*;
 Mosquitto accepts it.
 
 **Samba.** Install the *Samba share* app, set a username and password, and leave
-`media` among its enabled shares. From another computer you should be able to open
+`media` and `app_configs` among its enabled shares (`addon_configs` in older
+versions). The first one has the recordings; the second one, Frigate's database,
+which is only read to recover missed events. From another computer you should be able to open
 `smb://<home-assistant-ip>/media` and see `frigate/recordings` inside.
 
 Give Home Assistant a fixed IP address, or a DHCP reservation in your router.
@@ -206,6 +209,7 @@ a change made in the panel.
 | `FV_SMB_HOST`, `_SHARE`, `_USER`, `_PASS` | Frigate's share | — |
 | `FV_SMB_AUTH` | `negotiate` or `ntlm` | `negotiate` |
 | `FV_FRIGATE_ROOT` | Folder inside the share | `frigate` |
+| `FV_FRIGATE_DB` | `share/path` of Frigate's database, if it is not found on its own | found |
 | `FV_MQTT_HOST`, `_PORT`, `_USER`, `_PASS`, `_TOPIC` | Frigate's broker | same host |
 | `FV_LANG` | `en`, `es` or `pt`: panel, alerts and entity names | `en` |
 | `FV_EXCLUDE_CAMERAS` | Cameras without video, comma separated | none |
@@ -230,6 +234,10 @@ cd /DATA/FrigateVault && sudo ./install-zimaos.sh logs
 - **It never reaches `ok`**: the reason next to the status says which side fails.
   For MQTT, check the username and password. For Frigate's folder, check that
   `media` is enabled in the Samba app.
+- **"The archive disk is not the usual one"**: the archive folder is there, but it
+  is not on the disk FrigateVault knows. The big disk is probably not mounted. Mount
+  it and restart FrigateVault. Nothing is written or deleted in the meantime, and
+  events wait. If you replaced the disk on purpose, confirm it in the panel.
 - **State is `warning`**: a few videos could not be synced. The *Overview* tab
   lists them with the reason.
 - **"no recording available" on many events**: Frigate had already purged those

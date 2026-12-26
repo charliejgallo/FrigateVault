@@ -53,6 +53,7 @@ def bootstrap(path: str = DEFAULT_PATH) -> bool:
             "username": _env("SMB_USER", ""),
             "password": _env("SMB_PASS", ""),
             "frigate_root": _env("FRIGATE_ROOT", "frigate"),
+            "frigate_db": _env("FRIGATE_DB", ""),
             "auth_protocol": _env("SMB_AUTH", "negotiate"),
         },
         "nas": {"archive_dir": _env("ARCHIVE_DIR", "/archive")},
@@ -148,6 +149,8 @@ class Config:
     max_bytes_nas: int = 3 * 1024**4          # 3 TB
     health: Thresholds = field(default_factory=Thresholds)
     language: str = i18n.SOURCE
+    # «share/ruta» de la base de Frigate, si no está donde se la busca.
+    frigate_db: str = ""
     _raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -267,6 +270,7 @@ def load(path: str = DEFAULT_PATH) -> Config:
                   max_bytes_nas=int(r.get("max_bytes_nas", 3 * 1024**4)),
                   health=Thresholds.from_dict(raw.get("health")),
                   language=i18n.set_language(raw.get("language", i18n.SOURCE)),
+                  frigate_db=s.get("frigate_db", ""),
                   _raw=raw)
     apply_env_password(cfg, path)
     return cfg

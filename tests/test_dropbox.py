@@ -321,6 +321,33 @@ class TestRetencionDropbox(Base):
         self.assertEqual((r.deleted, r.running, r.more, len(r.errors)), (1, False, True, 1))
         self.assertEqual(self.store.dropbox_totals()["files"], 2)
 
+    def test_si_dropbox_no_da_abasto_se_repite_pronto(self):
+        """Subir mientras borra hace que rechace ficheros o el lote entero. No es
+        un error: ni aviso, ni una hora de espera, ni bajar el ritmo."""
+        self.subir("Timbre/a.mp4", 30)
+        self.subir("Timbre/b.mp4", 29)
+
+        class Agobiado(ClienteFalso):
+            def delete_start(self, paths):
+                return "j", None
+
+            def delete_check(self, job, n):
+                raise DropboxError("{'.tag': 'failed', 'too_many_write_operations'}")
+
+        s = self.sync(Agobiado(), dias=7)
+        s.purge_step(now=self.ahora)
+        w = s.workers
+        for i in range(9):
+            s._bajar_ritmo(now=self.ahora + i)
+        self.assertEqual(s.workers, w)
+        r = s.purge_step(now=self.ahora)
+        self.assertEqual((r.busy, r.running, r.errors), (True, False, []))
+
+        s.client.delete_start = lambda p: ("", ["", '{"too_many_write_operations"}'])
+        r = s.purge_step(now=self.ahora)
+        self.assertEqual((r.deleted, r.busy, r.errors), (1, True, []))
+        self.assertEqual(self.store.dropbox_totals()["files"], 1)
+
     def test_un_lote_eterno_se_suelta(self):
         self.subir("Timbre/a.mp4", 30)
 

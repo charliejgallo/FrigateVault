@@ -18,6 +18,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Callable
 
 from .db import Store
 from .i18n import tr
@@ -40,6 +41,10 @@ class UploadResult:
     network_errors: int = 0       # cortes de red: no cuentan como fallo del fichero
 
 
+# Lo que contesta Dropbox cuando se le escribe desde varios sitios a la vez.
+OCUPADO = "too_many_write_operations"
+
+
 @dataclass
 class DropboxPurgeResult:
     deleted: int = 0
@@ -47,6 +52,7 @@ class DropboxPurgeResult:
     errors: list[str] = field(default_factory=list)
     more: bool = False          # queda más por borrar
     running: bool = False       # Dropbox sigue con el lote pedido
+    busy: bool = False          # no dio abasto: repetir en un rato
 
 
 class DropboxSync:
@@ -56,6 +62,9 @@ class DropboxSync:
         self.store = store
         self.client = client
         self.archive_dir = archive_dir
+        # ¿Está el archivo en su sitio? Con el disco sin montar todo parece
+        # borrado, y la cola entera se daría por omitida.
+        self.archive_ok: Callable[[], bool] = lambda: os.path.isdir(self.archive_dir)
         self.remote_root = "/" + remote_root.strip("/")
         self.retention_days = retention_days
         # Subir de uno en uno desaprovecha la conexión: cada fichero gasta
@@ -107,7 +116,7 @@ class DropboxSync:
 
         local = os.path.join(self.archive_dir, row.rel_path)
         if not os.path.exists(local):
-            if not os.path.isdir(self.archive_dir):
+            if not self.archive_ok():
                 return "nas", 0, "el NAS no responde"
             self.store.mark_upload_skipped(row.id, "ya no está en el NAS")
             return "skipped", 0, ""
@@ -126,7 +135,7 @@ class DropboxSync:
         except DropboxFull as e:
             return "full", 0, str(e)
         except (DropboxError, OSError) as e:
-            if isinstance(e, OSError) and not os.path.isdir(self.archive_dir):
+            if isinstance(e, OSError) and not self.archive_ok():
                 return "nas", 0, "el NAS no responde"
             self.store.mark_upload_failed(row.id, str(e))
             return "failed", 0, f"{row.rel_path}: {e}"
@@ -154,7 +163,10 @@ class DropboxSync:
                 return None
             return row, self._upload_one(row, corte)
 
-        activos = max(1, min(self.workers, len(filas)))
+        # Dropbox no lleva bien que se escriba mientras borra un lote: contesta
+        # «too_many_write_operations» a los dos.
+        tope = min(self.workers, self.MIN_WORKERS) if self._borrado else self.workers
+        activos = max(1, min(tope, len(filas)))
         with ThreadPoolExecutor(max_workers=activos) as pool:
             for salida in pool.map(trabajo, filas):
                 if salida is None:
@@ -260,6 +272,8 @@ class DropboxSync:
         Así que solo se baja si llegan varias quejas seguidas en poco rato, que
         es la señal de que de verdad vamos demasiado deprisa.
         """
+        if self._borrado:
+            return                      # es por el borrado, no por ir deprisa
         now = time.time() if now is None else now
         self._quejas.append(now)
         self._quejas = [q for q in self._quejas if now - q <= self.VENTANA_QUEJAS]
@@ -302,12 +316,16 @@ class DropboxSync:
                        for r in filas]
 
     def _anotar_borrados(self, res: DropboxPurgeResult, filas, rutas, errores) -> None:
+        # Los que Dropbox no pudo atender en ese momento siguen vencidos: salen
+        # en el siguiente lote.
+        res.busy = any(OCUPADO in e for e in errores)
         hechos = [r for r, e in zip(filas, errores) if not e]
         self.store.mark_dbx_purged([r.id for r in hechos])
         self.down_since = None
         res.deleted += len(hechos)
         res.bytes += sum(r.size or 0 for r in hechos)
-        res.errors += [f"{p}: {e}" for p, e in zip(rutas, errores) if e]
+        res.errors += [f"{p}: {e}" for p, e in zip(rutas, errores)
+                       if e and OCUPADO not in e]
 
     def purge(self, *, dry_run: bool = True, now: float | None = None) -> DropboxPurgeResult:
         """Borra de Dropbox todo lo vencido, esperando a que acabe."""
@@ -374,7 +392,9 @@ class DropboxSync:
             return res
         except DropboxError as e:
             self._borrado = None
-            res.errors.append(str(e))
+            res.busy = OCUPADO in str(e)
+            if not res.busy:
+                res.errors.append(str(e))
             return res
         if errores is None:
             res.running = True
