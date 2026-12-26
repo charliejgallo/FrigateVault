@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FrigateVault</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+:root { --bg:#f6f7f9; --panel:#fff; --ink:#1b1f24; --dim:#666e78;
+        --line:#dfe3e8; --accent:#2f6feb; --bad:#b42318; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#14171a; --panel:#1c2024; --ink:#e6e9ee; --dim:#9aa4b0;
+          --line:#2c3238; --accent:#6a9bff; --bad:#ff6b5e; }
+}
+* { box-sizing: border-box; }
+body { margin:0; min-height:100vh; display:grid; place-items:center;
+  background:var(--bg); color:var(--ink);
+  font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+form { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+  padding:28px; width:min(360px, 92vw); }
+img { width:56px; height:56px; display:block; margin:0 auto 14px; }
+h1 { font-size:17px; margin:0 0 4px; text-align:center; }
+p.sub { color:var(--dim); font-size:13px; margin:0 0 20px; text-align:center; }
+input { width:100%; padding:10px 12px; border:1px solid var(--line);
+  border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
+button { width:100%; margin-top:12px; background:var(--accent); color:#fff;
+  border:0; padding:11px; border-radius:8px; font:inherit; font-weight:600;
+  cursor:pointer; }
+button:disabled { opacity:.5; cursor:progress; }
+.err { color:var(--bad); font-size:13px; margin-top:12px; min-height:19px; text-align:center; }
+</style>
+
+<form id="f">
+  <img src="/icon.svg" alt="">
+  <h1>FrigateVault</h1>
+  <p class="sub">El archivo está protegido</p>
+  <input type="password" id="p" placeholder="Contraseña" autofocus
+         autocomplete="current-password">
+  <button type="submit" id="b">Entrar</button>
+  <div class="err" id="e"></div>
+</form>
+
+<script>
+const f = document.getElementById('f'), p = document.getElementById('p'),
+      b = document.getElementById('b'), e = document.getElementById('e');
+f.onsubmit = async (ev) => {
+  ev.preventDefault();
+  b.disabled = true; e.textContent = '';
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: p.value }),
+    });
+    if (r.ok) { location.href = '/'; return; }
+    const d = await r.json().catch(() => ({}));
+    // El servidor va retrasando los intentos repetidos, así que un fallo
+    // tarda cada vez más en responder: conviene decirlo.
+    e.textContent = d.detail || 'No se pudo entrar';
+  } catch (_) {
+    e.textContent = 'Sin conexión con el servidor';
+  }
+  b.disabled = false; p.select();
+};
+</script>

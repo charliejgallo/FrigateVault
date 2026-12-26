@@ -1,0 +1,358 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FrigateVault</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+
+<header>
+  <h1>FrigateVault</h1>
+  <span class="sub" id="salud">conectando…</span>
+  <nav>
+    <button data-tab="resumen" class="on">Resumen</button>
+    <button data-tab="simulador">Simulador</button>
+    <button data-tab="ajustes">Ajustes</button>
+    <button data-tab="purga">Purga</button>
+    <button data-tab="informe">Informe</button>
+    <button data-tab="dropbox">Dropbox</button>
+    <button data-tab="eventos">Eventos</button>
+    <button data-tab="share">Share</button>
+  </nav>
+</header>
+
+<main>
+  <section id="resumen" class="on">
+    <div id="avisos"></div>
+    <div class="card" id="fallidos-card" hidden>
+      <h2>Vídeos sin sincronizar <span class="sub" id="fallidos-sub"></span></h2>
+      <div class="wrap"><table id="fallidos"></table></div>
+      <div class="row" style="margin-top:14px">
+        <button class="ghost" id="fallidos-reintentar">Reintentar todos</button>
+        <button class="ghost" id="fallidos-revisar">Marcar todos como revisados</button>
+        <span id="fallidos-estado" class="note" style="margin:0"></span>
+      </div>
+      <p class="note">Agotaron los reintentos. Marcar como revisado apaga la
+        advertencia, pero no los da por sincronizados: siguen en esta lista. Los
+        que fallaron hacia Dropbox conservan su copia en el NAS, y la purga no la
+        toca mientras no se revisen.</p>
+    </div>
+    <div class="grid" id="estado"></div>
+
+    <div class="panel-grid">
+      <div class="card">
+        <h2>Eventos por hora <span class="sub" id="ev-h-sub"></span></h2>
+        <div class="big" id="ev-h-valor">—</div>
+        <div id="ev-h-chart"></div>
+      </div>
+      <div class="card">
+        <h2>Archivado por hora <span class="sub" id="by-h-sub"></span></h2>
+        <div class="big" id="by-h-valor">—</div>
+        <div id="by-h-chart"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Ocupación del archivo <span class="sub" id="ocup-sub"></span></h2>
+      <div id="ocupacion"></div>
+      <div id="ocup-stack"></div>
+      <div id="ocup-leyenda" class="chips" style="margin-top:10px"></div>
+    </div>
+
+    <div class="panel-grid">
+      <div class="card">
+        <h2>Reparto por cámara <span class="sub">7 días</span></h2>
+        <div class="wrap"><table id="camaras"></table></div>
+      </div>
+      <div class="card">
+        <h2>Copia en Dropbox</h2>
+        <div id="dbx-resumen"></div>
+      </div>
+    </div>
+
+    <div class="panel-grid">
+      <div class="card">
+        <h2>Por qué se descarta el vídeo <span class="sub">7 días</span></h2>
+        <div class="wrap"><table id="motivos"></table></div>
+      </div>
+      <div class="card">
+        <h2>Salud <span class="sub" id="salud-sub"></span></h2>
+        <div id="salud-detalle"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="simulador">
+    <div class="card">
+      <h2>Simulador de retención</h2>
+      <p class="note" style="margin-top:-6px">
+        Estima el coste de estos filtros con tu propio histórico. Se registran todos
+        los eventos, pasen o no el filtro, así que puedes preguntar «¿y si además
+        guardara las exteriores?» aunque ahora estén excluidas.
+      </p>
+      <div id="veredicto" class="verdict">calculando…</div>
+      <div class="grid" style="margin-top:16px" id="sim-cifras"></div>
+    </div>
+    <div class="card">
+      <h2>Vídeo de estas cámaras</h2>
+      <div class="chips" id="sim-camaras"></div>
+      <p class="note">Pulsa para incluir o excluir. Los snapshots se guardan siempre:
+        son el índice visual completo y cuestan mucho menos que el vídeo.</p>
+    </div>
+    <div class="card">
+      <h2>Ajustes de la simulación</h2>
+      <div class="grid">
+        <label><span class="t">Duración mínima del evento (s)</span>
+          <input type="number" id="sim-mindur" value="0" min="0" step="1"></label>
+        <label><span class="t">Score mínimo</span>
+          <input type="number" id="sim-score" value="0" min="0" max="1" step="0.05"></label>
+        <label><span class="t">Tope de espacio (GiB)</span>
+          <input type="number" id="sim-tope" min="1" step="10"></label>
+        <label><span class="t">Snapshots</span>
+          <select id="sim-snap">
+            <option value="jpg">solo snapshot</option>
+            <option value="both">snapshot + copia limpia (Frigate ≤ 0.17)</option>
+            <option value="none">ninguno</option>
+          </select></label>
+      </div>
+      <button class="act" id="sim-aplicar">Aplicar estos filtros de verdad</button>
+      <p class="note">Guarda el filtro simulado como configuración activa.</p>
+    </div>
+    <div class="card">
+      <h2>Reparto por cámara</h2>
+      <div class="wrap"><table id="sim-tabla"></table></div>
+    </div>
+  </section>
+
+  <section id="ajustes">
+    <div class="card">
+      <h2>Retención y espacio</h2>
+      <div class="grid">
+        <label><span class="t">Retención en el NAS (días)</span>
+          <input type="number" id="cfg-nas" min="1"></label>
+        <label><span class="t">Retención en Dropbox (días)</span>
+          <input type="number" id="cfg-dbx" min="0"></label>
+        <label><span class="t">Tope de espacio (GiB)</span>
+          <input type="number" id="cfg-tope" min="1"></label>
+      </div>
+      <p class="note" id="cfg-aviso">
+        Dropbox debe retener siempre menos que el NAS. Con esa regla el NAS nunca
+        puede purgar algo que solo estuviera en la nube.
+      </p>
+    </div>
+    <div class="card">
+      <h2>Recorte</h2>
+      <div class="grid">
+        <label><span class="t">Segundos antes del evento</span>
+          <input type="number" id="cfg-pre" min="0" step="1"></label>
+        <label><span class="t">Segundos después</span>
+          <input type="number" id="cfg-post" min="0" step="1"></label>
+        <label><span class="t">Reposo antes de ensamblar (s)</span>
+          <input type="number" id="cfg-settle" min="0" step="5"></label>
+      </div>
+      <p class="note">El reposo evita que falte el final del vídeo: Frigate escribe
+        los segmentos de 10 s al cerrarlos, así que un evento recién terminado
+        todavía no tiene grabación para su padding posterior.</p>
+    </div>
+    <div class="card">
+      <h2>Qué se guarda</h2>
+      <label class="row"><input type="checkbox" id="cfg-snap" style="width:auto">
+        <span>Snapshot de cada evento (.jpg hasta Frigate 0.17, .webp desde la 0.18)</span></label>
+      <label class="row"><input type="checkbox" id="cfg-clean" style="width:auto">
+        <span>Copia limpia .webp además del jpg (solo Frigate ≤ 0.17; desde la 0.18 el webp ya es el snapshot)</span></label>
+      <div style="margin-top:14px"><button class="act" id="cfg-guardar">Guardar</button>
+        <span id="cfg-estado" class="note"></span></div>
+    </div>
+    <div class="card">
+      <h2>De advertencia a problema</h2>
+      <p class="note" style="margin-top:-6px">Un vídeo suelto que no se pudo
+        sincronizar es una advertencia. Pasa a ser un problema si se cumple
+        cualquiera de estas condiciones:</p>
+      <div class="grid">
+        <label><span class="t">Vídeos fallidos sin revisar</span>
+          <input type="number" id="cfg-h-many" min="1"></label>
+        <label><span class="t">% de los eventos de 24 h</span>
+          <input type="number" id="cfg-h-percent" min="0" max="100" step="0.1"></label>
+        <label><span class="t">…con un mínimo de vídeos</span>
+          <input type="number" id="cfg-h-percent_min" min="1"></label>
+        <label><span class="t">Fallidos seguidos</span>
+          <input type="number" id="cfg-h-burst" min="1"></label>
+        <label><span class="t">…en cuántos minutos</span>
+          <input type="number" id="cfg-h-burst_minutes" min="1"></label>
+      </div>
+      <p class="note">Las caídas de Frigate, el NAS o Dropbox son siempre un
+        problema, sin contar vídeos.</p>
+      <div style="margin-top:14px"><button class="act" id="cfg-guardar2">Guardar</button>
+        <span id="cfg-estado2" class="note"></span></div>
+    </div>
+    <div class="card">
+      <h2>Conexiones</h2>
+      <div class="wrap"><table id="cfg-conn"></table></div>
+      <p class="note">Las credenciales se editan en <span class="mono">config.local.json</span>
+        y nunca se muestran aquí.</p>
+    </div>
+  </section>
+
+  <section id="purga">
+    <div class="card">
+      <h2>Simulación de purga</h2>
+      <div id="purga-resumen">calculando…</div>
+      <div class="row" style="margin-top:14px">
+        <button class="ghost" id="purga-sim">Volver a simular</button>
+        <button class="act danger" id="purga-apply" disabled>Ejecutar la purga</button>
+      </div>
+      <p class="note">Simula siempre antes de borrar. Solo se borran ficheros
+        registrados, por su ruta exacta: lo que no consta es intocable.</p>
+    </div>
+    <div class="card">
+      <h2>Qué se borraría</h2>
+      <div class="wrap"><table id="purga-tabla"></table></div>
+    </div>
+    <div class="card">
+      <h2>Disco frente a registro</h2>
+      <div id="reconcile">calculando…</div>
+    </div>
+  </section>
+
+  <section id="informe">
+    <div class="card">
+      <h2>Informe <span class="sub" id="inf-sub"></span></h2>
+      <div class="row" style="margin-bottom:14px">
+        <select id="inf-dias" style="width:auto">
+          <option value="1">último día</option>
+          <option value="7" selected>últimos 7 días</option>
+          <option value="30">últimos 30 días</option>
+        </select>
+        <button class="ghost" id="inf-copiar">Copiar como texto</button>
+      </div>
+      <div id="inf-veredicto" class="verdict">calculando…</div>
+      <div class="grid" style="margin-top:16px" id="inf-cifras"></div>
+    </div>
+    <div class="card">
+      <h2>Actividad por día</h2>
+      <div id="inf-chart"></div>
+    </div>
+    <div class="card">
+      <h2>Por cámara</h2>
+      <div class="wrap"><table id="inf-camaras"></table></div>
+    </div>
+    <div class="card">
+      <h2>Avisos recientes</h2>
+      <div class="wrap"><table id="inf-avisos"></table></div>
+    </div>
+  </section>
+
+  <section id="dropbox">
+    <div class="card">
+      <h2>Estado</h2>
+      <div class="grid" id="dbx-estado"></div>
+      <div id="dbx-aviso"></div>
+    </div>
+
+    <div class="card" id="dbx-auth">
+      <h2>Autorizar</h2>
+      <p class="note" style="margin-top:-6px">
+        Hace falta una app propia en Dropbox, gratuita. En
+        <span class="mono">dropbox.com/developers/apps</span>: <b>Create app</b> →
+        <i>Scoped access</i> → <i>App folder</i> (así solo ve su propia carpeta) → ponle
+        un nombre. En la pestaña <b>Permissions</b> marca
+        <span class="mono">files.content.write</span> y
+        <span class="mono">files.content.read</span>, y guarda. Copia aquí la
+        <b>App key</b>: no hace falta el secreto, se usa PKCE.
+      </p>
+      <label><span class="t">App key</span><input type="text" id="dbx-key"
+        placeholder="abc123def456" autocomplete="off"></label>
+      <button class="act" id="dbx-url">Generar enlace de autorización</button>
+      <div id="dbx-paso2" style="display:none; margin-top:16px">
+        <p>Abre este enlace, autoriza y pega aquí el código que te dé Dropbox:</p>
+        <p><a id="dbx-enlace" target="_blank" rel="noopener">Abrir Dropbox para autorizar</a></p>
+        <label><span class="t">Código de autorización</span>
+          <input type="text" id="dbx-code" autocomplete="off"></label>
+        <button class="act" id="dbx-confirmar">Confirmar</button>
+      </div>
+      <p class="note" id="dbx-auth-estado"></p>
+    </div>
+
+    <div class="card" id="dbx-gestion" style="display:none">
+      <h2>Cola y mantenimiento</h2>
+      <div class="row">
+        <button class="ghost" id="dbx-subir">Subir ahora una tanda</button>
+        <button class="ghost" id="dbx-reintentar">Reintentar los atascados</button>
+        <button class="ghost" id="dbx-purgar">Simular purga de Dropbox</button>
+        <button class="act danger" id="dbx-purgar-ya">Purgar Dropbox</button>
+      </div>
+      <p class="note" id="dbx-accion"></p>
+      <p class="note">Dropbox retiene siempre menos que el NAS, así que purgar aquí
+        no toca el archivo: el fichero sigue en el NAS hasta que venza allí.</p>
+      <div style="margin-top:14px">
+        <button class="ghost" id="dbx-olvidar">Olvidar la autorización</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="eventos">
+    <div class="card">
+      <h2>Filtros <span class="sub" id="ev-resumen"></span></h2>
+      <div class="filtros">
+        <label><span class="t">Desde</span><input type="datetime-local" id="fl-desde"></label>
+        <label><span class="t">Hasta</span><input type="datetime-local" id="fl-hasta"></label>
+        <label><span class="t">Duración mínima (s)</span>
+          <input type="number" id="fl-durmin" min="0" step="1" placeholder="0"></label>
+        <label><span class="t">Duración máxima (s)</span>
+          <input type="number" id="fl-durmax" min="0" step="1" placeholder="sin tope"></label>
+      </div>
+      <div style="margin-top:12px">
+        <span class="t">Cámaras</span>
+        <div class="chips" id="fl-camaras"></div>
+      </div>
+      <div style="margin-top:12px">
+        <span class="t">Etiquetas</span>
+        <div class="chips" id="fl-etiquetas"></div>
+      </div>
+      <div style="margin-top:12px">
+        <span class="t">Franja horaria</span>
+        <div class="chips horas" id="fl-horas"></div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <select id="fl-video" style="width:auto">
+          <option value="">con vídeo y sin él</option>
+          <option value="true">solo con vídeo</option>
+          <option value="false">solo imagen</option>
+        </select>
+        <select id="fl-huecos" style="width:auto">
+          <option value="">completos e incompletos</option>
+          <option value="true">solo con huecos</option>
+          <option value="false">solo completos</option>
+        </select>
+        <label class="row" style="margin:0"><input type="checkbox" id="fl-marcados"
+          style="width:auto"> <span>solo marcados</span></label>
+        <select id="fl-orden" style="width:auto">
+          <option value="desc">más recientes primero</option>
+          <option value="asc">más antiguos primero</option>
+        </select>
+        <button class="ghost" id="fl-limpiar">Limpiar</button>
+        <span style="margin-left:auto"></span>
+        <button class="ghost" id="fl-vista">Ver como tabla</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Eventos <span class="sub" id="ev-total"></span></h2>
+      <div id="ev-galeria" class="galeria"></div>
+      <div class="wrap" id="ev-tabla-wrap" hidden><table id="ev-tabla"></table></div>
+      <div id="ev-mas" style="text-align:center; margin-top:16px"></div>
+    </div>
+  </section>
+
+  <section id="share">
+    <div class="card">
+      <h2>Explorar el share de Frigate</h2>
+      <div class="row" id="share-ruta"></div>
+      <div class="wrap" style="margin-top:12px"><table id="share-tabla"></table></div>
+    </div>
+  </section>
+</main>
+
+<div id="visor" class="visor" hidden></div>
+<script src="/static/charts.js"></script>
+<script src="/static/viewer.js"></script>
+<script src="/static/app.js"></script>

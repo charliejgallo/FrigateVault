@@ -1,0 +1,133 @@
+# Design notes
+
+Why FrigateVault works the way it does. Figures were measured on one real
+installation (Frigate as a Home Assistant add-on, a ZimaOS NAS, six cameras), so
+take them as an example, not a promise.
+
+## Three assumptions that turned out false
+
+**`clips/` has no video.** Current Frigate versions only keep snapshots there.
+Event video is cut on demand from `recordings/`, so "copy the clips" is not a
+possible design.
+
+**Frigate's API may not be reachable.** As an add-on, it can be available only
+through Home Assistant's ingress. It is not a dependency here.
+
+**`inotify` does not work over CIFS.** The local kernel gets no events from a
+remote server, so there is no folder to watch.
+
+Hence: **MQTT to find out, SMB to read, ffmpeg to assemble.**
+
+## Cutting an event
+
+1. Wait for the `end` phase, plus a settle delay. Frigate writes its segments when
+   it closes them, so cutting right away always loses the tail.
+2. Take `[start − pre, end + post]` and find the overlapping segments in
+   `recordings/<YYYY-MM-DD>/<HH>/<camera>/<MM.SS>.mp4`. **Those paths are in UTC.**
+   Using local time would extract another moment of the day without any error.
+3. Download them, join them with `ffmpeg -c copy`, write to `.part`, rename.
+
+Segment length is measured, not assumed: some cameras alternate 8 and 12 s instead
+of a clean 10. The typical length is the median for that camera and hour, and only
+what exceeds it by half counts as a gap.
+
+**Damaged segments.** When Frigate stops abruptly it leaves empty or truncated
+files. One of them used to sink the whole join. ffmpeg can also do something worse:
+if the bad piece is not the first, it skips it and exits successfully, leaving a
+short video that looks complete. Bad segments are now dropped and recorded as a
+gap. If none is usable, the video is declared lost at once: there is nothing to
+retry.
+
+**SMB in userspace** needs no mount and no `CAP_SYS_ADMIN`. It was also far faster:
+0.03 s to list a directory that took minutes over a mounted share. Files are opened
+in shared mode; the default is exclusive, and overlapping events need the same
+segments, so workers were locking each other out.
+
+## Retention
+
+Two policies compete and whichever hits first wins: age, and a space cap. Past the
+cap, the oldest files go until usage drops to 95 %, so a full archive lives between
+95 and 100 % of the cap. That is normal operation, not an alarm. The disk itself
+filling up is.
+
+- **Closed deletion.** Only registered files, by exact path.
+- **Tombstones.** The row survives deletion, so nothing is copied again and the
+  history still adds up.
+- **Dropbox keeps less than the NAS.** This rule removes the only way to lose the
+  last copy by purging.
+- **Age counts from the event**, not from the copy.
+
+## Queues
+
+The work queue is in memory and dies with every restart, so events are recorded in
+the database and a sweep picks up whatever is unfinished. An event that does not
+fit in the queue is recorded too, instead of being dropped.
+
+The sweep once re-queued events that were still being processed. Three copies of
+one event could then burn three attempts at the same time. There is now a set of
+events in flight.
+
+Dropbox has its own queue, newest first: if there is a backlog, what matters most
+off-site is what just happened. A `429` pauses the whole batch, and the number of
+parallel uploads adapts to how often Dropbox complains.
+
+## An outage is not a failure
+
+The incident behind the current model: the Frigate server went down while one event
+was being archived. Its five attempts were spent in about six minutes, the server
+came back eight hours later, and the video was already written off.
+
+A failed attempt now asks a question first: *is the share, or the NAS, down right
+now?* If so, the event waits and keeps its attempts. Only an error with everything
+else working counts against the video. SMB errors are classified by their NT status
+for the same reason: "the share is gone" and "access denied to this file" are
+different things.
+
+Dropbox works the same way. Network errors, server errors, a full account and
+missing authorization pause the queue; only a rejected file spends its attempts.
+
+## Three states, not two
+
+That one lost video kept the Home Assistant sensor on "problem" for over two
+months. Meanwhile there were two real outages, of 63 and 42 hours. The alert engine
+noticed them, but the sensor had its own separate rule that did not include them,
+and it was already on anyway.
+
+Two fixes followed:
+
+- **One function decides** (`health.py`), and Home Assistant, the alerts and the
+  panel all read from it. It queries nothing: facts go in, a verdict comes out, so
+  tests can stage any failure.
+- **A warning level** for isolated losses, with configurable thresholds for when
+  they stop being isolated.
+
+Details that matter:
+
+- Losses are counted per **event**: a video and its snapshot failing together are
+  one loss.
+- Retrying by hand does not reset the date of the first failure. Otherwise three
+  retries would look like a burst.
+- "Reviewed" is not "synced". It silences the warning and nothing else.
+- An event with no recording is normal: Frigate discards many. It only counts as
+  lost if an earlier attempt had failed, which means the footage did exist.
+- "Nothing archived for hours" is read from the database, not from a counter, so a
+  restart cannot hide it.
+- Warnings are announced once. Problems are repeated every six hours, and both are
+  announced again when they clear.
+
+## Smaller lessons
+
+- **A broad `missing_ok` turns a network failure into missing videos.** "Does not
+  exist" and "could not ask" must be different types.
+- **A fixed MQTT `client_id` is a trap**: two instances evict each other forever,
+  with no visible error.
+- **Do not work inside the MQTT callback.** It blocks reception, and SQLite
+  connections belong to the thread that opened them.
+- **The same code can authenticate on macOS and fail in a container**: Debian ships
+  Kerberos libraries, so negotiation picks GSSAPI against a Samba that only speaks
+  NTLM.
+- **Never `chown -R` a large archive on start.**
+- **Silence proves nothing.** Event rates vary enormously by hour, so liveness
+  comes from connections and from the last archived event, not from traffic.
+- **Frigate 0.18 dropped the annotated `.jpg`.** Only `-clean.webp` remains, and it
+  is archived as the event's snapshot.

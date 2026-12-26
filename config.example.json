@@ -1,0 +1,49 @@
+{
+  "smb": {
+    "host": "192.0.2.10",
+    "share": "media",
+    "username": "USER",
+    "password": "PASSWORD",
+    "frigate_root": "frigate"
+  },
+  "nas": {
+    "archive_dir": "/archive"
+  },
+  "mqtt": {
+    "host": "192.0.2.10",
+    "port": 1883,
+    "username": "USER",
+    "password": "PASSWORD",
+    "topic": "frigate/events"
+  },
+  "settings": {
+    "pre_padding": 5.0,
+    "post_padding": 5.0,
+    "keep_snapshots": true,
+    "keep_clean_copies": false,
+    "precise": false
+  },
+  "filter": {
+    "enabled": true,
+    "cameras": [],
+    "exclude_cameras": [],
+    "labels": [],
+    "min_score": 0.0,
+    "min_duration": 0.0,
+    "max_duration": 0.0,
+    "hours": []
+  },
+  "retention": {
+    "nas_days": 90,
+    "dropbox_days": 7,
+    "max_bytes_nas": 3298534883328
+  },
+  "health": {
+    "many": 10,
+    "percent": 1.0,
+    "percent_min": 3,
+    "burst": 3,
+    "burst_minutes": 60
+  },
+  "db_path": "data/frigatevault.db"
+}

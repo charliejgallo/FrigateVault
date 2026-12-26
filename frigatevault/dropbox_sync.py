@@ -1,0 +1,396 @@
+"""Cola de subida a Dropbox y su retención.
+
+Dropbox es la copia reciente y accesible desde fuera; el NAS es el archivo
+principal. Por eso **Dropbox retiene siempre menos que el NAS**: con esa regla el
+NAS nunca puede purgar algo que solo estuviera en la nube, y desaparece toda la
+maquinaria de invariantes que haría falta si pudiera ser al revés.
+
+Consecuencia directa: si un fichero espera en la cola y su edad ya supera la
+retención de Dropbox, no se sube. Subir para borrar acto seguido solo gasta la
+subida, y durante un backfill eso puede ser mucho.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+
+from .db import Store
+from .dropbox import (DropboxAuthError, DropboxClient, DropboxError, DropboxFull,
+                      DropboxNetworkError, RateLimited)
+
+log = logging.getLogger(__name__)
+
+DIA = 86400.0
+
+
+@dataclass
+class UploadResult:
+    uploaded: int = 0
+    bytes: int = 0
+    skipped: int = 0
+    failed: int = 0
+    errors: list[str] = field(default_factory=list)
+    paused_until: float = 0.0     # si Dropbox pidió esperar
+    network_errors: int = 0       # cortes de red: no cuentan como fallo del fichero
+
+
+@dataclass
+class DropboxPurgeResult:
+    deleted: int = 0
+    bytes: int = 0
+    errors: list[str] = field(default_factory=list)
+
+
+class DropboxSync:
+    def __init__(self, store: Store, client: DropboxClient, *,
+                 archive_dir: str, remote_root: str = "/FrigateVault",
+                 retention_days: int = 7, workers: int = 4):
+        self.store = store
+        self.client = client
+        self.archive_dir = archive_dir
+        self.remote_root = "/" + remote_root.strip("/")
+        self.retention_days = retention_days
+        # Subir de uno en uno desaprovecha la conexión: cada fichero gasta
+        # latencia y negociación TLS sin transferir nada, y con clips de pocos
+        # megas eso es la mitad del tiempo. En paralelo se solapan esas esperas.
+        #
+        # Cuántos van a la vez no se fija a mano: Dropbox aguanta lo que aguanta
+        # —medido, con cuatro devolvía 429 tras media hora a tope— y ese límite
+        # depende de la cuenta, la hora y la conexión. Así que el número se
+        # ajusta solo: baja en cuanto Dropbox se queja y sube cuando lleva un
+        # rato sin quejarse.
+        self.max_workers = max(1, workers)
+        # Se arranca con lo que se aprendió la última vez: si ayer se descubrió
+        # que Dropbox aguanta seis, no tiene sentido volver a averiguarlo desde
+        # cero —y a base de 429— cada vez que se reinicia el contenedor.
+        self.workers = self._leer_ritmo_aprendido()
+        self._quejas: list[float] = []      # cuándo llegó cada 429
+        self._ultimo_ajuste = 0.0
+        self.paused_until = 0.0
+        self.last_error = ""
+        self.needs_authorization = False
+        # Desde cuándo no se llega a Dropbox, y desde cuándo está lleno. Los
+        # borra la primera llamada que sale bien.
+        self.down_since: float | None = None
+        self.full_since: float | None = None
+        # Historial corto para saber si la cola se vacía o crece. Es la métrica
+        # que decide si esta copia sirve de algo: una cola que crece sin fin
+        # significa que lo de hoy no estará fuera de casa nunca.
+        self._muestras: list[tuple[float, int, int]] = []   # (t, subidos, cola)
+
+    def remote_path(self, rel_path: str) -> str:
+        return f"{self.remote_root}/{rel_path.lstrip('/')}"
+
+    # -- subida ------------------------------------------------------------
+
+    def _upload_one(self, row, corte: float) -> tuple[str, int, str]:
+        """Sube un fichero. `(resultado, bytes, mensaje)`.
+
+        Se ejecuta en varios hilos a la vez, así que no toca estado compartido:
+        devuelve lo que pasó y quien coordina decide.
+        """
+        if row.event_time < corte:
+            # Ya habría vencido: subirlo sería gastar la subida para borrarlo en
+            # el siguiente ciclo.
+            self.store.mark_upload_skipped(
+                row.id, f"más viejo que la retención de Dropbox ({self.retention_days} d)")
+            return "skipped", 0, ""
+
+        local = os.path.join(self.archive_dir, row.rel_path)
+        if not os.path.exists(local):
+            if not os.path.isdir(self.archive_dir):
+                return "nas", 0, "el NAS no responde"
+            self.store.mark_upload_skipped(row.id, "ya no está en el NAS")
+            return "skipped", 0, ""
+
+        destino = self.remote_path(row.rel_path)
+        try:
+            self.client.upload(local, destino)
+            self.store.mark_uploaded(row.id, destino)
+            return "ok", row.size or 0, ""
+        except RateLimited as e:
+            return "ratelimited", 0, str(e.retry_after)
+        except DropboxAuthError as e:
+            return "auth", 0, str(e)
+        except DropboxNetworkError as e:
+            return "network", 0, str(e)
+        except DropboxFull as e:
+            return "full", 0, str(e)
+        except (DropboxError, OSError) as e:
+            if isinstance(e, OSError) and not os.path.isdir(self.archive_dir):
+                return "nas", 0, "el NAS no responde"
+            self.store.mark_upload_failed(row.id, str(e))
+            return "failed", 0, f"{row.rel_path}: {e}"
+
+    def upload_batch(self, limit: int = 25, *, now: float | None = None) -> UploadResult:
+        now = time.time() if now is None else now
+        res = UploadResult()
+        if not self.client.configured:
+            return res
+        if now < self.paused_until:
+            res.paused_until = self.paused_until
+            return res
+
+        corte = now - self.retention_days * DIA
+        filas = self.store.files_pending_upload(limit=limit)
+        if not filas:
+            return res
+
+        lock = threading.Lock()
+        parar = threading.Event()
+        corte_contado = False
+
+        def trabajo(row):
+            if parar.is_set():
+                return None
+            return row, self._upload_one(row, corte)
+
+        activos = max(1, min(self.workers, len(filas)))
+        with ThreadPoolExecutor(max_workers=activos) as pool:
+            for salida in pool.map(trabajo, filas):
+                if salida is None:
+                    continue
+                row, (estado, size, msg) = salida
+                with lock:
+                    if estado == "ok":
+                        res.uploaded += 1
+                        res.bytes += size
+                        self.last_error = ""
+                        self.down_since = self.full_since = None
+                        self.needs_authorization = False
+                    elif estado == "skipped":
+                        res.skipped += 1
+                    elif estado == "failed":
+                        res.failed += 1
+                        res.errors.append(msg)
+                        self.last_error = msg
+                        self.down_since = None      # contestó: red hay
+                    elif estado == "ratelimited":
+                        # Dropbox marca el ritmo: se para la tanda entera, no
+                        # solo este fichero. Insistir con el resto empeora.
+                        self.paused_until = time.time() + float(msg or 60)
+                        res.paused_until = self.paused_until
+                        self.last_error = f"Dropbox pide esperar {msg}s"
+                        self._bajar_ritmo()
+                        parar.set()
+                    elif estado == "network":
+                        # Un corte no es culpa del fichero: no gasta sus
+                        # reintentos. Con la red caída, ocho hilos agotarían
+                        # los cinco intentos de toda la cola en minutos y la
+                        # dejarían entera como «atascada». Se para la tanda y se
+                        # espera un poco.
+                        res.network_errors += 1
+                        self.down_since = self.down_since or time.time()
+                        self.paused_until = time.time() + self.PAUSA_RED
+                        res.paused_until = self.paused_until
+                        self.last_error = (f"{msg}; se reintenta en "
+                                           f"{self.PAUSA_RED:.0f}s")
+                        # Cuenta como queja, pero una por tanda: los ocho hilos
+                        # que caen a la vez por el mismo corte son un solo
+                        # suceso. Si los cortes se repiten a menudo, subir menos
+                        # a la vez suele ser justo lo que hace falta.
+                        if not corte_contado:
+                            corte_contado = True
+                            self._bajar_ritmo()
+                        parar.set()
+                    elif estado == "full":
+                        # Cada fichero que se intentara gastaría sus reintentos
+                        # contra la misma pared.
+                        self.full_since = self.full_since or time.time()
+                        self.down_since = None
+                        self.paused_until = time.time() + self.PAUSA_LLENO
+                        res.paused_until = self.paused_until
+                        self.last_error = msg
+                        parar.set()
+                    elif estado == "nas":
+                        self.last_error = msg      # lo vigila su propia sonda
+                        parar.set()
+                    elif estado == "auth":
+                        self.last_error = msg
+                        self.needs_authorization = True
+                        parar.set()
+
+        if not parar.is_set() and res.uploaded:
+            self._subir_ritmo()
+        return res
+
+    # -- ajuste del paralelismo -------------------------------------------
+
+    PAUSA_RED = 60.0            # tras un corte de red, antes de reintentar
+    PAUSA_LLENO = 600.0         # sin espacio: la purga corre cada hora
+    CLAVE_RITMO = "dropbox_workers"
+    MIN_WORKERS = 2
+    VENTANA_QUEJAS = 600.0      # diez minutos
+    QUEJAS_PARA_BAJAR = 3
+    CALMA_PARA_SUBIR = 420.0    # siete minutos sin una sola queja
+
+    def _leer_ritmo_aprendido(self) -> int:
+        try:
+            v = int(self.store.get_state(self.CLAVE_RITMO, "") or 0)
+        except (ValueError, TypeError):
+            v = 0
+        if v < 1:
+            return self.max_workers
+        # El techo puede haber cambiado en la configuración desde entonces.
+        return min(max(v, self.MIN_WORKERS), self.max_workers)
+
+    def _guardar_ritmo(self) -> None:
+        try:
+            self.store.set_state(self.CLAVE_RITMO, str(self.workers))
+        except Exception:  # noqa: BLE001 - recordar es una comodidad, no crítico
+            log.debug("no se pudo guardar el ritmo aprendido", exc_info=True)
+
+    def _bajar_ritmo(self, *, now: float | None = None) -> None:
+        """Reacciona a que las quejas sean **frecuentes**, no a cada una.
+
+        El límite de Dropbox va por volumen en el tiempo, no por cuántas
+        conexiones abras: bajar el paralelismo no evita el 429, solo hace ir más
+        lento. Restar un hilo por cada queja hundió el ritmo de ocho a uno en dos
+        minutos sin arreglar nada —y allí se quedó, porque para volver a subir
+        pedía una racha perfecta que ya no llegaba nunca—.
+
+        Así que solo se baja si llegan varias quejas seguidas en poco rato, que
+        es la señal de que de verdad vamos demasiado deprisa.
+        """
+        now = time.time() if now is None else now
+        self._quejas.append(now)
+        self._quejas = [q for q in self._quejas if now - q <= self.VENTANA_QUEJAS]
+        if len(self._quejas) < self.QUEJAS_PARA_BAJAR:
+            return
+        if now - self._ultimo_ajuste < self.VENTANA_QUEJAS / 2:
+            return                      # ya se bajó hace poco: dar tiempo a ver
+        if self.workers > self.MIN_WORKERS:
+            self.workers -= 1
+            self._ultimo_ajuste = now
+            self._quejas.clear()
+            log.info("Dropbox se queja a menudo: se baja a %d subidas en paralelo",
+                     self.workers)
+            self._guardar_ritmo()
+
+    def _subir_ritmo(self, *, now: float | None = None) -> None:
+        """Tras un rato largo sin una sola queja, se prueba a ir más rápido."""
+        now = time.time() if now is None else now
+        self._quejas = [q for q in self._quejas if now - q <= self.VENTANA_QUEJAS]
+        if self._quejas:
+            return                      # todavía hay quejas recientes
+        if now - self._ultimo_ajuste < self.CALMA_PARA_SUBIR:
+            return
+        if self.workers < self.max_workers:
+            self.workers += 1
+            self._ultimo_ajuste = now
+            log.info("Dropbox aguanta: se sube a %d subidas en paralelo",
+                     self.workers)
+            self._guardar_ritmo()
+
+    # -- retención ---------------------------------------------------------
+
+    def purge(self, *, dry_run: bool = True, now: float | None = None,
+              limit: int = 500) -> DropboxPurgeResult:
+        # `or` no vale: un `now` de 0 es falso y se acabaría usando la
+        # hora actual en su lugar, que es justo lo que el parámetro
+        # existe para evitar.
+        now = time.time() if now is None else now
+        res = DropboxPurgeResult()
+        if not self.client.configured:
+            return res
+        corte = now - self.retention_days * DIA
+
+        for row in self.store.files_in_dropbox_older_than(corte)[:limit]:
+            res.deleted += 1
+            res.bytes += row.size or 0
+            if dry_run:
+                continue
+            destino = self.store.dropbox_path(row.id) or self.remote_path(row.rel_path)
+            try:
+                self.client.delete(destino)
+                self.store.mark_dbx_purged(row.id)
+                self.down_since = None
+            except RateLimited as e:
+                self.paused_until = time.time() + e.retry_after
+                break
+            except DropboxNetworkError as e:
+                # Sin red, seguir con los demás solo encadena esperas de un
+                # minuto cada una; lo pendiente queda para la próxima purga.
+                res.errors.append(f"{destino}: {e}")
+                res.deleted -= 1
+                res.bytes -= row.size or 0
+                break
+            except DropboxError as e:
+                res.errors.append(f"{destino}: {e}")
+                res.deleted -= 1
+                res.bytes -= row.size or 0
+        return res
+
+    # -- estado ------------------------------------------------------------
+
+    def trend(self, pendientes: int, subidos: int, *, now: float | None = None) -> dict:
+        """Hacia dónde va la cola: se vacía, crece o está parada."""
+        # `or` no vale: un `now` de 0 es falso y se acabaría usando la
+        # hora actual en su lugar, que es justo lo que el parámetro
+        # existe para evitar.
+        now = time.time() if now is None else now
+        self._muestras.append((now, subidos, pendientes))
+        # Media móvil de un cuarto de hora: por debajo, el ruido de una tanda
+        # suelta haría parecer que la cola crece cuando solo respiraba.
+        self._muestras = [m for m in self._muestras if now - m[0] <= 900][-60:]
+        if len(self._muestras) < 2:
+            return {"known": False}
+
+        t0, s0, c0 = self._muestras[0]
+        minutos = (now - t0) / 60
+        if minutos < 1:
+            return {"known": False}
+
+        subidos_min = (subidos - s0) / minutos
+        cambio_min = (pendientes - c0) / minutos
+        out = {"known": True, "uploads_per_min": round(subidos_min, 1),
+               "queue_change_per_min": round(cambio_min, 1)}
+        if cambio_min < -0.1:
+            out["draining"] = True
+            out["minutes_to_empty"] = round(pendientes / abs(cambio_min))
+        elif cambio_min > 0.1:
+            # Lo que de verdad hay que ver venir: entra más de lo que sale.
+            out["draining"] = False
+            out["warning"] = ("la cola crece: entran más ficheros de los que se "
+                              "suben, y el retraso no dejará de aumentar")
+        else:
+            out["draining"] = None
+        return out
+
+    def status(self, *, fast: bool = False) -> dict:
+        """Estado de la copia. Con `fast` no toca la red en absoluto."""
+        pend, atascados = self.store.count_pending_upload()
+        t = self.store.dropbox_totals()
+        out = {
+            "configured": self.client.configured,
+            "account": self.client.tokens.account,
+            "remote_root": self.remote_root,
+            "retention_days": self.retention_days,
+            "pending": pend,
+            "stuck": atascados,
+            "files": t["files"],
+            "bytes": t["bytes"],
+            "oldest": t["oldest"],
+            "paused_until": self.paused_until,
+            "last_error": self.last_error,
+            "needs_authorization": self.needs_authorization,
+            "down_since": self.down_since,
+            "full_since": self.full_since,
+            "trend": self.trend(pend, t["files"]),
+            "workers": self.workers,
+            "max_workers": self.max_workers,
+        }
+        # Con Dropbox caído, preguntarle el espacio dejaría el panel esperando un
+        # tiempo de espera entero cada cinco segundos.
+        if self.client.configured and not fast and not self.down_since:
+            try:
+                out["space"] = self.client.space_usage()
+            except DropboxError as e:
+                out["space"] = None
+                out["last_error"] = str(e)
+        return out

@@ -1,0 +1,114 @@
+name: frigatevault
+
+services:
+  frigatevault:
+    image: frigatevault:latest
+    container_name: frigatevault
+    restart: unless-stopped
+
+    # Without a cap the log only grows: one install reached 394 MB in 3 months.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # No privileges, no CAP_SYS_ADMIN, no host mode: Frigate's share is read over
+    # SMB in userspace, so there is no CIFS mount.
+    ports:
+      - "8723:8723"
+
+    environment:
+      # -- Source: SMB share of the Home Assistant server --------------------
+      FV_SMB_HOST: ${FV_SMB_HOST:?missing in .env}
+      FV_SMB_SHARE: ${FV_SMB_SHARE:-media}
+      FV_SMB_USER: ${FV_SMB_USER:?missing in .env}
+      FV_SMB_PASS: ${FV_SMB_PASS:?missing in .env}
+      FV_FRIGATE_ROOT: ${FV_FRIGATE_ROOT:-frigate}
+
+      # -- Detection: Frigate's MQTT -----------------------------------------
+      FV_MQTT_HOST: ${FV_MQTT_HOST:-${FV_SMB_HOST}}
+      FV_MQTT_PORT: ${FV_MQTT_PORT:-1883}
+      FV_MQTT_USER: ${FV_MQTT_USER:-}
+      FV_MQTT_PASS: ${FV_MQTT_PASS:-}
+      FV_MQTT_TOPIC: ${FV_MQTT_TOPIC:-frigate/events}
+
+      # -- What gets archived ------------------------------------------------
+      # Empty = every camera. Busy outdoor cameras usually dominate the cost;
+      # check with the simulator in the panel.
+      FV_EXCLUDE_CAMERAS: ${FV_EXCLUDE_CAMERAS:-}
+      FV_KEEP_SNAPSHOTS: "1"
+      FV_KEEP_CLEAN: "0"
+
+      # -- Clip window -------------------------------------------------------
+      FV_PRE_PADDING: "5"
+      FV_POST_PADDING: "5"
+      # Settle time before assembling: Frigate writes its 10 s segments when it
+      # closes them, so without waiting every video loses its tail.
+      FV_SETTLE_DELAY: "30"
+
+      # -- Retention ---------------------------------------------------------
+      # Dropbox must ALWAYS keep less than the NAS.
+      FV_NAS_DAYS: ${FV_NAS_DAYS:-90}
+      FV_DROPBOX_DAYS: ${FV_DROPBOX_DAYS:-7}
+      FV_MAX_GIB: ${FV_MAX_GIB:-3072}
+
+      # -- Dropbox (optional) ------------------------------------------------
+      FV_DROPBOX_ENABLED: "1"
+      FV_DROPBOX_APP_KEY: ${FV_DROPBOX_APP_KEY:-}
+
+      # uid/gid of the user that owns the share, so archived files are reachable
+      # over the network without fixing permissions by hand.
+      PUID: "999"
+      PGID: "1000"
+      TZ: ${TZ:-Etc/UTC}
+
+    volumes:
+      # /DATA usually lives on the small system eMMC: config and database only.
+      - /DATA/AppData/frigatevault:/config
+      # The archive goes to the big disk.
+      - ${FV_ARCHIVE_HOST_DIR:-/media/NAS-Storage/Media/Frigate/archive}:/archive
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: frigatevault
+  author: charliejgallo
+  developer: charliejgallo
+  category: Media
+  title:
+    en_us: FrigateVault
+    es_es: FrigateVault
+  tagline:
+    en_us: Long-term archive for your Frigate events
+    es_es: Archivo de largo plazo para tus eventos de Frigate
+  description:
+    en_us: >-
+      Frigate can only keep a couple of weeks before running out of disk.
+      FrigateVault listens to Frigate over MQTT, cuts each event's video from the
+      recordings over SMB, and keeps it on the NAS for as long as you choose,
+      with an optional copy on Dropbox. Its retention simulator estimates what
+      any set of filters would cost using your own history, so you pick a
+      retention seeing the price instead of finding out when the disk fills up.
+    es_es: >-
+      Frigate solo puede guardar un par de semanas antes de quedarse sin disco.
+      FrigateVault se entera de cada evento por MQTT, recorta su vídeo de las
+      grabaciones a través de SMB y lo mantiene en el NAS el tiempo que le digas,
+      con copia opcional en Dropbox. Su simulador de retención estima lo que
+      costaría cualquier combinación de filtros con tu propio histórico, para que
+      elijas viendo el precio en vez de descubrirlo cuando el disco se llena.
+  tips:
+    before_install:
+      en_us: >-
+        You need the SMB credentials of your Home Assistant server (the share
+        holding /media/frigate) and its MQTT user. Dropbox is optional and is
+        authorized later from the panel.
+      es_es: >-
+        Necesitas las credenciales SMB del servidor de Home Assistant (el share
+        donde vive /media/frigate) y su usuario de MQTT. Dropbox es opcional y se
+        autoriza después desde el panel.
+  port_map: "8723"
+  scheme: http
+  index: /
+  store_app_id: frigatevault

@@ -1,0 +1,14 @@
+.git/
+.github/
+.venv/
+.claude/
+__pycache__/
+*.pyc
+.env
+config.local.json
+casaos-app*.yml
+data/
+notas/
+tests/
+docs/
+*.md

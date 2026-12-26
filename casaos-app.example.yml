@@ -1,0 +1,183 @@
+# Template for ZimaOS / CasaOS "Install a customized app".
+# Copy it to casaos-app.yml (ignored by git) and replace CHANGE_ME, the
+# addresses and NAS_IP: CasaOS does not read .env, so values go in literally.
+name: frigatevault
+services:
+  frigatevault:
+    image: localhost:5000/frigatevault:latest
+    container_name: frigatevault
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    ports:
+    - target: 8723
+      published: '8723'
+      protocol: tcp
+    environment:
+      TZ: Etc/UTC
+      PUID: '999'
+      PGID: '1000'
+      FV_SMB_HOST: 192.0.2.10
+      FV_SMB_SHARE: media
+      FV_SMB_USER: CHANGE_ME
+      FV_SMB_PASS: CHANGE_ME
+      FV_FRIGATE_ROOT: frigate
+      FV_MQTT_HOST: 192.0.2.10
+      FV_MQTT_PORT: '1883'
+      FV_MQTT_USER: CHANGE_ME
+      FV_MQTT_PASS: CHANGE_ME
+      FV_MQTT_TOPIC: frigate/events
+      FV_EXCLUDE_CAMERAS: ''
+      FV_KEEP_SNAPSHOTS: '1'
+      FV_KEEP_CLEAN: '0'
+      FV_PRE_PADDING: '5'
+      FV_POST_PADDING: '5'
+      FV_SETTLE_DELAY: '30'
+      FV_NAS_DAYS: '90'
+      FV_DROPBOX_DAYS: '7'
+      FV_MAX_GIB: '3072'
+      FV_DROPBOX_ENABLED: '1'
+      FV_HA_ENABLED: '1'
+      FV_PASSWORD: CHANGE_ME
+    volumes:
+    - type: bind
+      source: /DATA/AppData/frigatevault
+      target: /config
+    - type: bind
+      source: /media/NAS-Storage/Media/Frigate/archive
+      target: /archive
+    x-casaos:
+      envs:
+      - container: FV_SMB_HOST
+        description:
+          en_US: IP of the Home Assistant server that holds /media/frigate
+          es_ES: IP del servidor de Home Assistant donde vive /media/frigate
+      - container: FV_SMB_USER
+        description:
+          en_US: SMB username for that share
+          es_ES: Usuario SMB de ese share
+      - container: FV_SMB_PASS
+        description:
+          en_US: SMB password
+          es_ES: Contraseña SMB
+      - container: FV_MQTT_USER
+        description:
+          en_US: MQTT username of Frigate's broker
+          es_ES: Usuario MQTT del broker de Frigate
+      - container: FV_MQTT_PASS
+        description:
+          en_US: MQTT password
+          es_ES: Contraseña MQTT
+      - container: FV_EXCLUDE_CAMERAS
+        description:
+          en_US: Cameras kept without video, comma separated. Empty = video for all. This is the setting
+            that separates ~50 GiB/day from ~5.
+          es_ES: Cámaras sin vídeo, separadas por comas. Vacío = vídeo de todas. Es el ajuste que separa
+            ~50 GiB/día de ~5.
+      - container: FV_NAS_DAYS
+        description:
+          en_US: Days kept on the NAS
+          es_ES: Días que se guarda en el NAS
+      - container: FV_DROPBOX_DAYS
+        description:
+          en_US: Days kept on Dropbox. Must be LOWER than the NAS retention.
+          es_ES: Días que se guarda en Dropbox. Debe ser MENOR que la retención del NAS.
+      - container: FV_MAX_GIB
+        description:
+          en_US: Space cap in GiB. Whichever hits first, time or space, wins.
+          es_ES: Tope de espacio en GiB. Manda el que llegue primero, tiempo o espacio.
+      - container: PUID
+        description:
+          en_US: User id owning the archived files
+          es_ES: Id del usuario dueño de lo archivado
+      - container: FV_PASSWORD
+        description:
+          en_US: Panel password. Applied only if none is set yet; hashed on start.
+          es_ES: Contraseña del panel. Solo se aplica si aún no hay ninguna; se hashea al arrancar.
+      ports:
+      - container: '8723'
+        description:
+          en_US: Web panel
+          es_ES: Panel web
+      volumes:
+      - container: /config
+        description:
+          en_US: Configuration, database and Dropbox tokens. Small, changes often.
+          es_ES: Configuración, base de datos y tokens de Dropbox. Poco y cambia mucho.
+      - container: /archive
+        description:
+          en_US: The archive itself. Must live on the big disk, never on /DATA.
+          es_ES: El archivo. Tiene que vivir en el disco grande, nunca en /DATA.
+x-casaos:
+  architectures:
+  - amd64
+  main: frigatevault
+  author: charliejgallo
+  developer: charliejgallo
+  category: Media
+  hostname: ''
+  icon: http://NAS_IP:8723/icon.svg
+  index: /
+  is_uncontrolled: false
+  port_map: '8723'
+  scheme: http
+  store_app_id: frigatevault
+  thumbnail: ''
+  title:
+    custom: FrigateVault
+    en_US: FrigateVault
+  tagline:
+    en_US: Long-term archive for your Frigate events
+    es_ES: Archivo de largo plazo para tus eventos de Frigate
+  description:
+    en_US: 'Frigate can only keep a couple of weeks before running out of disk.
+
+      FrigateVault listens over MQTT, cuts each event''s video from the recordings
+
+      over SMB, and keeps it on the NAS for as long as you choose, with an
+
+      optional copy on Dropbox.
+
+
+      Its retention simulator estimates what any set of filters would cost using
+
+      your own history, so you pick a retention seeing the price instead of
+
+      finding out when the disk fills up.
+
+      '
+    es_ES: 'Frigate solo puede guardar un par de semanas antes de quedarse sin disco.
+
+      FrigateVault se entera de cada evento por MQTT, recorta su vídeo de las
+
+      grabaciones a través de SMB y lo mantiene en el NAS el tiempo que le digas,
+
+      con copia opcional en Dropbox.
+
+
+      Su simulador de retención estima lo que costaría cualquier combinación de
+
+      filtros con tu propio histórico, para que elijas viendo el precio en vez de
+
+      descubrirlo cuando el disco se llena.
+
+      '
+  tips:
+    before_install:
+      en_US: 'The image must be built on the NAS first (sudo ./install-zimaos.sh build).
+
+        You will need the SMB credentials of your Home Assistant server and its
+
+        MQTT user. Dropbox is optional and gets authorized later from the panel.
+
+        '
+      es_ES: 'La imagen tiene que estar construida en el NAS (sudo ./install-zimaos.sh build).
+
+        Necesitas las credenciales SMB del servidor de Home Assistant y su usuario
+
+        de MQTT. Dropbox es opcional y se autoriza después desde el panel.
+
+        '
