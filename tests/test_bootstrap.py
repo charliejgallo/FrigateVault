@@ -13,7 +13,13 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 
+from frigatevault import i18n
 from frigatevault import config as cfgmod
+
+
+def tearDownModule():
+    # Una instalación nueva arranca en inglés, y el idioma es del proceso entero.
+    i18n.set_language("es")
 
 
 @contextmanager

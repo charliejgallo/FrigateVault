@@ -1,3 +1,5 @@
+/* Para que los controles del navegador (calendario, casillas) sigan el tema. */
+:root { color-scheme: light dark; }
 :root {
   --bg: #f6f7f9; --panel: #fff; --ink: #1b1f24; --dim: #666e78;
   --line: #dfe3e8; --accent: #2f6feb; --ok: #1a7f37; --warn: #9a6700;
