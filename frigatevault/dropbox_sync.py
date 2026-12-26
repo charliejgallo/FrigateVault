@@ -46,6 +46,7 @@ class DropboxPurgeResult:
     bytes: int = 0
     errors: list[str] = field(default_factory=list)
     more: bool = False          # queda más por borrar
+    running: bool = False       # Dropbox sigue con el lote pedido
 
 
 class DropboxSync:
@@ -75,6 +76,7 @@ class DropboxSync:
         self._ultimo_ajuste = 0.0
         self.paused_until = 0.0
         self.last_error = ""
+        self._borrado = None        # lote que Dropbox está borrando
         self.needs_authorization = False
         # Desde cuándo no se llega a Dropbox, y desde cuándo está lleno. Los
         # borra la primera llamada que sale bien.
@@ -290,10 +292,25 @@ class DropboxSync:
 
     # -- retención ---------------------------------------------------------
 
-    def purge(self, *, dry_run: bool = True, now: float | None = None,
-              limit: int = 0) -> DropboxPurgeResult:
-        """Borra de Dropbox lo vencido. Con `limit`, solo una parte: `more` dice
-        si queda, para que quien llama pueda subir algo entre medias."""
+    # Lo que se espera a un lote antes de darlo por perdido.
+    PLAZO_BORRADO = 1800.0
+
+    def _vencidos(self, now: float, limit: int = 0) -> tuple[list, list[str]]:
+        filas = self.store.files_in_dropbox_older_than(
+            now - self.retention_days * DIA, limit=limit)
+        return filas, [self.store.dropbox_path(r.id) or self.remote_path(r.rel_path)
+                       for r in filas]
+
+    def _anotar_borrados(self, res: DropboxPurgeResult, filas, rutas, errores) -> None:
+        hechos = [r for r, e in zip(filas, errores) if not e]
+        self.store.mark_dbx_purged([r.id for r in hechos])
+        self.down_since = None
+        res.deleted += len(hechos)
+        res.bytes += sum(r.size or 0 for r in hechos)
+        res.errors += [f"{p}: {e}" for p, e in zip(rutas, errores) if e]
+
+    def purge(self, *, dry_run: bool = True, now: float | None = None) -> DropboxPurgeResult:
+        """Borra de Dropbox todo lo vencido, esperando a que acabe."""
         # `or` no vale: un `now` de 0 es falso y se acabaría usando la
         # hora actual en su lugar, que es justo lo que el parámetro
         # existe para evitar.
@@ -301,35 +318,71 @@ class DropboxSync:
         res = DropboxPurgeResult()
         if not self.client.configured:
             return res
-        filas = self.store.files_in_dropbox_older_than(
-            now - self.retention_days * DIA, limit=limit)
+        filas, rutas = self._vencidos(now)
         if dry_run:
             res.deleted, res.bytes = len(filas), sum(r.size or 0 for r in filas)
             return res
 
-        for i in range(0, len(filas), self.client.MAX_LOTE):
-            lote = filas[i:i + self.client.MAX_LOTE]
-            rutas = [self.store.dropbox_path(r.id) or self.remote_path(r.rel_path)
-                     for r in lote]
+        n = self.client.MAX_LOTE
+        for i in range(0, len(filas), n):
             try:
-                errores = self.client.delete_batch(rutas)
+                errores = self.client.delete_batch(rutas[i:i + n])
             except RateLimited as e:
                 self.paused_until = time.time() + e.retry_after
-                res.more = bool(limit)
-                return res
+                break
             except DropboxError as e:
                 # Lo pendiente queda para la próxima; insistir con el resto solo
                 # encadenaría el mismo fallo.
                 res.errors.append(str(e))
                 break
-            hechos = [r for r, e in zip(lote, errores) if not e]
-            self.store.mark_dbx_purged([r.id for r in hechos])
-            self.down_since = None
-            res.deleted += len(hechos)
-            res.bytes += sum(r.size or 0 for r in hechos)
-            res.errors += [f"{p}: {e}" for p, e in zip(rutas, errores) if e]
+            self._anotar_borrados(res, filas[i:i + n], rutas[i:i + n], errores)
+        return res
+
+    def purge_step(self, *, now: float | None = None, limit: int = 1000) -> DropboxPurgeResult:
+        """Un paso de la purga, sin esperar a Dropbox: pide un lote, o mira cómo
+        va el que ya pidió. Así las subidas no se paran mientras borra.
+
+        `running`: hay un lote a medias, volver a llamar. `more`: ese acabó y
+        queda más. Si se reinicia a mitad de un lote se vuelve a pedir, y lo ya
+        borrado cuenta como borrado.
+        """
+        now = time.time() if now is None else now
+        res = DropboxPurgeResult()
+        if not self.client.configured:
+            return res
+        try:
+            if self._borrado is None:
+                filas, rutas = self._vencidos(now, limit)
+                if not filas:
+                    return res
+                job, errores = self.client.delete_start(rutas)
+                if errores is None:
+                    self._borrado = (job, filas, rutas, time.time())
+            else:
+                job, filas, rutas, desde = self._borrado
+                errores = self.client.delete_check(job, len(rutas))
+                if errores is None and time.time() - desde > self.PLAZO_BORRADO:
+                    raise DropboxError(tr("Dropbox no terminó de borrar a tiempo"))
+        except RateLimited as e:
+            self.paused_until = time.time() + e.retry_after
+            res.running = True
+            return res
+        except DropboxNetworkError as e:
+            # El corte es nuestro: el lote sigue andando en Dropbox.
+            res.errors.append(str(e))
+            res.running = self._borrado is not None
+            return res
+        except DropboxError as e:
+            self._borrado = None
+            res.errors.append(str(e))
+            return res
+        if errores is None:
+            res.running = True
+            return res
+        self._borrado = None
+        self._anotar_borrados(res, filas, rutas, errores)
         # Sin avance no se pide otra vuelta: sería insistir contra una pared.
-        res.more = bool(limit and len(filas) >= limit and res.deleted)
+        res.more = len(filas) >= limit and res.deleted > 0
         return res
 
     # -- estado ------------------------------------------------------------

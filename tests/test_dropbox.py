@@ -45,6 +45,9 @@ class ClienteFalso:
         self.borrados += paths
         return ["" for _ in paths]
 
+    def delete_start(self, paths):
+        return "", self.delete_batch(paths)
+
     def space_usage(self):
         return {"used": 1000, "allocated": 2000}
 
@@ -257,7 +260,7 @@ class TestRetencionDropbox(Base):
             self.subir(f"Timbre/v{i}.mp4", 30 - i)
         c = ClienteFalso()
         s = self.sync(c, dias=7)
-        r = [s.purge(dry_run=False, now=self.ahora, limit=2) for _ in range(3)]
+        r = [s.purge_step(now=self.ahora, limit=2) for _ in range(3)]
         self.assertEqual([(x.deleted, x.more) for x in r],
                          [(2, True), (2, True), (1, False)])
         self.assertEqual(c.borrados[0], "/FrigateVault/Timbre/v0.mp4")
@@ -270,7 +273,7 @@ class TestRetencionDropbox(Base):
             def delete_batch(self, paths):
                 return ["no se deja" if "a.mp4" in p else "" for p in paths]
 
-        r = self.sync(Terco(), dias=7).purge(dry_run=False, now=self.ahora, limit=2)
+        r = self.sync(Terco(), dias=7).purge_step(now=self.ahora, limit=2)
         self.assertEqual((r.deleted, len(r.errors)), (1, 1))
         self.assertEqual(self.store.dropbox_totals()["files"], 1)
 
@@ -282,11 +285,58 @@ class TestRetencionDropbox(Base):
             def delete_batch(self, paths):
                 raise RateLimited(5)
 
-        r = self.sync(Calma(), dias=7).purge(dry_run=False, now=self.ahora, limit=1)
-        self.assertTrue(r.more, "tras la pausa hay que seguir, no esperar una hora")
+        r = self.sync(Calma(), dias=7).purge_step(now=self.ahora, limit=1)
+        self.assertTrue(r.running, "tras la pausa hay que seguir, no esperar una hora")
 
-        r = self.sync(Pared(), dias=7).purge(dry_run=False, now=self.ahora, limit=1)
+        r = self.sync(Pared(), dias=7).purge_step(now=self.ahora, limit=1)
         self.assertFalse(r.more, "sin avance no hay que insistir")
+
+    def test_no_espera_a_que_dropbox_termine(self):
+        """Dropbox tarda minutos por lote; mientras tanto hay que poder subir."""
+        for i in range(3):
+            self.subir(f"Timbre/v{i}.mp4", 30 - i)
+
+        class Lento(ClienteFalso):
+            pasos = [None, DropboxNetworkError("corte"), RateLimited(5), ["", "no se deja"], [""]]
+            pedidos = 0
+
+            def delete_start(self, paths):
+                Lento.pedidos += 1
+                return "j", None
+
+            def delete_check(self, job, n):
+                x = self.pasos.pop(0)
+                if isinstance(x, Exception):
+                    raise x
+                return x
+
+        s = self.sync(Lento(), dias=7)
+        paso = lambda: s.purge_step(now=self.ahora, limit=2)
+        for _ in range(4):          # pedido, en curso, corte de red, pausa
+            r = paso()
+            self.assertEqual((r.deleted, r.running, r.more), (0, True, False))
+        self.assertEqual(Lento.pedidos, 1, "el lote en curso no se vuelve a pedir")
+        self.assertEqual(self.store.dropbox_totals()["files"], 3)
+        r = paso()
+        self.assertEqual((r.deleted, r.running, r.more, len(r.errors)), (1, False, True, 1))
+        self.assertEqual(self.store.dropbox_totals()["files"], 2)
+
+    def test_un_lote_eterno_se_suelta(self):
+        self.subir("Timbre/a.mp4", 30)
+
+        class Eterno(ClienteFalso):
+            def delete_start(self, paths):
+                return "j", None
+
+            def delete_check(self, job, n):
+                return None
+
+        s = self.sync(Eterno(), dias=7)
+        s.purge_step(now=self.ahora)
+        s.PLAZO_BORRADO = -1
+        r = s.purge_step(now=self.ahora)
+        self.assertEqual((r.running, len(r.errors)), (False, 1))
+        self.assertTrue(s.purge_step(now=self.ahora).running, "después se vuelve a pedir")
 
 
 class TestEstado(Base):

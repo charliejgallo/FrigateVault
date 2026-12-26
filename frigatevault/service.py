@@ -69,6 +69,7 @@ class Service:
         self.counters = Counters()
         self.started_at = 0.0
         self._stop = threading.Event()
+        self.dropbox_purge_now = threading.Event()      # pedida desde el panel
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
         self._queue: queue.PriorityQueue = queue.PriorityQueue(maxsize=queue_size)
@@ -284,8 +285,9 @@ class Service:
         unos cien segundos eso tiraba a la basura casi un cuarto del tiempo de
         subida disponible.
         """
-        ultima_purga = 0.0
+        proxima_purga = 0.0
         while not self._stop.is_set():
+            borrando = False
             if not self.dropbox.configured:
                 if self._stop.wait(interval):
                     break
@@ -298,10 +300,12 @@ class Service:
                         "at": time.time(), "uploaded": r.uploaded, "bytes": r.bytes,
                         "skipped": r.skipped, "failed": r.failed,
                     }
-                # Por partes y después de subir: borrar un atraso entero de una
-                # vez dejaba lo recién grabado esperando.
-                if time.time() - ultima_purga > 3600 and not r.paused_until:
-                    p = self.dbx.purge(dry_run=self.cfg.settings.dry_run, limit=1000)
+                # Por lotes y sin esperarlos: Dropbox tarda minutos en borrar
+                # mil ficheros, y lo recién grabado no tiene por qué esperar.
+                pedida = self.dropbox_purge_now.is_set()
+                if ((pedida or time.time() >= proxima_purga) and not r.paused_until
+                        and (pedida or not self.cfg.settings.dry_run)):
+                    p = self.dbx.purge_step()
                     if p.deleted:
                         log.info("Dropbox: %d vencidos borrados%s", p.deleted,
                                  ", quedan más" if p.more else "")
@@ -309,7 +313,10 @@ class Service:
                         log.warning("Dropbox: %d sin borrar: %s", len(p.errors), p.errors[0])
                     if p.more:
                         continue
-                    ultima_purga = time.time()
+                    borrando = p.running
+                    if not borrando:
+                        self.dropbox_purge_now.clear()
+                        proxima_purga = time.time() + (600 if p.errors else 3600)
 
                 # Encadenar tandas mientras haya trabajo y Dropbox no pida calma.
                 hizo_algo = r.uploaded or r.skipped
@@ -318,7 +325,7 @@ class Service:
                     continue
             except Exception:  # noqa: BLE001
                 log.exception("fallo en el ciclo de Dropbox")
-            if self._stop.wait(interval):
+            if self._stop.wait(min(interval, 10.0) if borrando else interval):
                 break
 
     # -- purga periódica ---------------------------------------------------

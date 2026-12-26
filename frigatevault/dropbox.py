@@ -333,35 +333,52 @@ class DropboxClient:
 
     MAX_LOTE = 1000             # lo que admite `delete_batch` por petición
 
-    def delete_batch(self, paths: list[str], *, timeout: float = 120.0) -> list[str]:
-        """Borra muchos de una vez. Devuelve, por cada uno, su error o "".
+    def delete_start(self, paths: list[str]) -> tuple[str, list[str] | None]:
+        """Pide borrar un lote y vuelve enseguida: (trabajo, None), o bien
+        ("", resultado) si Dropbox lo resolvió en el acto.
 
-        De uno en uno salían a 1,5 por segundo, que con miles de ficheros al día
-        es menos de lo que vence. Dropbox suele contestar con un trabajo en
-        segundo plano y hay que preguntarle hasta que acabe.
+        El trabajo sigue en Dropbox a su ritmo, que es lento: medido, entre 4 y 6
+        ficheros por segundo. Mil son unos cuatro minutos, demasiado para
+        esperarlos parado.
         """
-        if not paths:
-            return []
         r = self._check(self._post(f"{API}/files/delete_batch", headers=self._headers(),
                                    json={"entries": [{"path": p} for p in paths]})).json()
-        fin, espera, trabajo = time.time() + timeout, 0.5, ""
-        while r.get(".tag") in ("async_job_id", "in_progress"):
-            trabajo = r.get("async_job_id") or trabajo
-            if time.time() > fin:
-                # Puede que termine igual: la próxima vez saldrán como «ya no
-                # están», que cuenta como borrado.
-                raise DropboxNetworkError(tr("Dropbox no terminó de borrar a tiempo"))
-            time.sleep(espera)
-            espera = min(espera * 1.5, 5.0)
-            r = self._check(self._post(f"{API}/files/delete_batch/check",
-                                       headers=self._headers(),
-                                       json={"async_job_id": trabajo})).json()
+        if r.get(".tag") == "async_job_id":
+            return r["async_job_id"], None
+        return "", self._borrados(r, len(paths))
+
+    def delete_check(self, job: str, n: int) -> list[str] | None:
+        """Cómo va un lote de `n`: None si sigue; si acabó, el error de cada uno
+        o "" si se borró."""
+        r = self._check(self._post(f"{API}/files/delete_batch/check",
+                                   headers=self._headers(),
+                                   json={"async_job_id": job})).json()
+        return None if r.get(".tag") == "in_progress" else self._borrados(r, n)
+
+    @staticmethod
+    def _borrados(r: dict, n: int) -> list[str]:
         entradas = r.get("entries")
-        if r.get(".tag") != "complete" or entradas is None or len(entradas) != len(paths):
+        if r.get(".tag") != "complete" or entradas is None or len(entradas) != n:
             raise DropboxError(tr("Dropbox no pudo borrar el lote: {0}", str(r)[:200]))
         out = []
         for e in entradas:
             texto = "" if e.get(".tag") == "success" else json.dumps(e)
             # Que ya no esté es el resultado buscado, no un fallo.
             out.append("" if "not_found" in texto else texto[:200])
+        return out
+
+    def delete_batch(self, paths: list[str], *, timeout: float = 1800.0) -> list[str]:
+        """Borra un lote y espera a que acabe. Para la línea de comandos."""
+        if not paths:
+            return []
+        job, out = self.delete_start(paths)
+        fin, espera = time.time() + timeout, 0.5
+        while out is None:
+            if time.time() > fin:
+                # Puede que termine igual: la próxima vez saldrán como «ya no
+                # están», que cuenta como borrado.
+                raise DropboxNetworkError(tr("Dropbox no terminó de borrar a tiempo"))
+            time.sleep(espera)
+            espera = min(espera * 1.5, 5.0)
+            out = self.delete_check(job, len(paths))
         return out

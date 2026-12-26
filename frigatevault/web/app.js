@@ -743,7 +743,7 @@ $('#dbx-purgar-ya').onclick = async () => {
   if (!confirm(T('Se borrarán {0} ficheros de Dropbox ({1}).', p.deleted, bytes(p.bytes)) + '\n\n'
     + T('Seguirán en el NAS hasta que venzan allí. ¿Continuar?'))) return;
   const r = await post('/api/dropbox/purge', { apply: true });
-  $('#dbx-accion').textContent = T('borrados {0} de Dropbox ({1})', r.deleted, bytes(r.bytes));
+  $('#dbx-accion').textContent = T('borrando {0} de Dropbox ({1}) en segundo plano', r.deleted, bytes(r.bytes));
   cargarDropbox();
 };
 

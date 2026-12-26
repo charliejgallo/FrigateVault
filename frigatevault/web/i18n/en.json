@@ -270,7 +270,7 @@
   "aún sin mensajes": "no messages yet",
   "bajado de {0}: Dropbox pidió calma": "lowered from {0}: Dropbox asked to slow down",
   "bien": "fine",
-  "borrados {0} de Dropbox ({1})": "deleted {0} from Dropbox ({1})",
+  "borrando {0} de Dropbox ({1}) en segundo plano": "deleting {0} from Dropbox ({1}) in the background",
   "broker MQTT": "MQTT broker",
   "buscando…": "searching…",
   "calculando…": "calculating…",

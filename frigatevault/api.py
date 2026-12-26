@@ -862,7 +862,11 @@ def dropbox_upload_now() -> dict:
 def dropbox_purge(body: PurgeIn) -> dict:
     svc = service()
     svc.dbx.retention_days = svc.cfg.retention_days_dropbox
-    r = svc.dbx.purge(dry_run=not body.apply)
+    # Borrar miles lleva más de lo que aguanta una petición web: aquí se cuenta y
+    # se encarga, y lo hace el ciclo de Dropbox por lotes.
+    r = svc.dbx.purge(dry_run=True)
+    if body.apply:
+        svc.dropbox_purge_now.set()
     return {"deleted": r.deleted, "bytes": r.bytes, "errors": r.errors[:5],
             "applied": body.apply}
 
