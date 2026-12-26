@@ -26,6 +26,7 @@ from . import report as reportmod
 from . import health as healthmod
 from .alerts import AlertEngine
 from .ha import HaDiscovery, build_state
+from .i18n import tr
 from .monitor import Probe, QueueGrowth, check_archive, disk
 from .mqtt import Event, EventListener, Will
 from .pipeline import Pipeline
@@ -207,9 +208,10 @@ class Service:
     def _infra_down(self) -> str | None:
         """¿Hay algo caído ahora mismo que explique un fallo de archivado?"""
         if not self.share_probe.run():
-            return f"la carpeta de Frigate no responde ({self.share_probe.error})"
+            return tr("la carpeta de Frigate no responde ({0})",
+                     self.share_probe.error)
         if not self.nas_probe.run():
-            return f"el NAS no responde ({self.nas_probe.error})"
+            return tr("el NAS no responde ({0})", self.nas_probe.error)
         return None
 
     def health(self, status: dict | None = None) -> healthmod.Health:
@@ -296,9 +298,18 @@ class Service:
                         "at": time.time(), "uploaded": r.uploaded, "bytes": r.bytes,
                         "skipped": r.skipped, "failed": r.failed,
                     }
-                if time.time() - ultima_purga > 3600:
+                # Por partes y después de subir: borrar un atraso entero de una
+                # vez dejaba lo recién grabado esperando.
+                if time.time() - ultima_purga > 3600 and not r.paused_until:
+                    p = self.dbx.purge(dry_run=self.cfg.settings.dry_run, limit=1000)
+                    if p.deleted:
+                        log.info("Dropbox: %d vencidos borrados%s", p.deleted,
+                                 ", quedan más" if p.more else "")
+                    if p.errors:
+                        log.warning("Dropbox: %d sin borrar: %s", len(p.errors), p.errors[0])
+                    if p.more:
+                        continue
                     ultima_purga = time.time()
-                    self.dbx.purge(dry_run=self.cfg.settings.dry_run)
 
                 # Encadenar tandas mientras haya trabajo y Dropbox no pida calma.
                 hizo_algo = r.uploaded or r.skipped

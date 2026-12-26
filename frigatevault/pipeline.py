@@ -19,6 +19,7 @@ from .assembler import AssemblyError, Plan, SourceUnusable, assemble, plan_event
 from .filters import VideoFilter
 from .mqtt import Event
 from .paths import archive_path
+from .i18n import tr
 from .smb import SmbClient, SmbError, SmbUnavailable
 
 SIN_GRABACION = "sin grabación disponible"
@@ -202,8 +203,8 @@ class Pipeline:
                     # Pero si ya falló antes, la tuvo: mientras se reintentaba,
                     # Frigate la borró. Eso es un vídeo perdido y hay que decirlo.
                     out.skipped = None
-                    out.error = ("la grabación ya no está en Frigate; antes: "
-                                 + previo.split("; antes: ")[-1])
+                    ya_no = tr("la grabación ya no está en Frigate; antes: {0}", "")
+                    out.error = ya_no + previo.split(ya_no)[-1]
                     out.final = True
             else:
                 out.skipped = motivo

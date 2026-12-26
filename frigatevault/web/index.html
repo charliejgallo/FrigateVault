@@ -125,6 +125,14 @@
 
   <section id="ajustes">
     <div class="card">
+      <h2>Idioma</h2>
+      <div class="row">
+        <select id="cfg-idioma" style="width:auto"></select>
+        <span id="cfg-idioma-estado" class="note" style="margin:0"></span>
+      </div>
+      <p class="note">Vale para el panel, los avisos y los sensores de Home Assistant.</p>
+    </div>
+    <div class="card">
       <h2>Retención y espacio</h2>
       <div class="grid">
         <label><span class="t">Retención en el NAS (días)</span>
@@ -187,7 +195,7 @@
     <div class="card">
       <h2>Conexiones</h2>
       <div class="wrap"><table id="cfg-conn"></table></div>
-      <p class="note">Las credenciales se editan en <span class="mono">config.local.json</span>
+      <p class="note" data-t>Las credenciales se editan en <span class="mono">config.local.json</span>
         y nunca se muestran aquí.</p>
     </div>
   </section>
@@ -250,7 +258,7 @@
 
     <div class="card" id="dbx-auth">
       <h2>Autorizar</h2>
-      <p class="note" style="margin-top:-6px">
+      <p class="note" style="margin-top:-6px" data-t>
         Hace falta una app propia en Dropbox, gratuita. En
         <span class="mono">dropbox.com/developers/apps</span>: <b>Create app</b> →
         <i>Scoped access</i> → <i>App folder</i> (así solo ve su propia carpeta) → ponle
@@ -353,6 +361,7 @@
 </main>
 
 <div id="visor" class="visor" hidden></div>
+<script src="/i18n.js"></script>
 <script src="/static/charts.js"></script>
 <script src="/static/viewer.js"></script>
 <script src="/static/app.js"></script>

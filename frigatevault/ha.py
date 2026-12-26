@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass
 
 from . import health as healthmod
+from . import i18n
+from .i18n import N_, tr
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +30,8 @@ GIB = 1024 ** 3
 
 @dataclass(frozen=True)
 class Sensor:
-    key: str
+    key: str             # campo del JSON y `unique_id`: no cambia nunca
+    slug: str            # nombre de la entidad si el idioma no es el español
     name: str
     unit: str = ""
     icon: str = ""
@@ -40,38 +43,39 @@ class Sensor:
 # El orden es el que verá quien abra el dispositivo en HA: primero lo que se
 # mira a diario, al final el diagnóstico.
 SENSORS: list[Sensor] = [
-    Sensor("estado", "Estado", icon="mdi:shield-check"),
-    Sensor("motivo", "Motivo del estado", icon="mdi:text-box-outline"),
-    Sensor("sin_sincronizar", "Vídeos sin sincronizar", "", "mdi:video-off",
+    Sensor("estado", "state", N_("Estado"), icon="mdi:shield-check"),
+    Sensor("motivo", "reason", N_("Motivo del estado"), icon="mdi:text-box-outline"),
+    Sensor("sin_sincronizar", "unsynced_videos", N_("Vídeos sin sincronizar"), "", "mdi:video-off",
            state_class="measurement"),
-    Sensor("ficheros", "Ficheros archivados", "", "mdi:file-multiple", state_class="measurement"),
-    Sensor("espacio_usado", "Espacio usado", "GiB", "mdi:harddisk", state_class="measurement"),
-    Sensor("espacio_pct", "Espacio usado (%)", "%", "mdi:gauge", state_class="measurement"),
-    Sensor("dias_hasta_purga", "Días hasta la purga", "d", "mdi:calendar-clock"),
-    Sensor("manda", "Qué limita la retención", icon="mdi:scale-balance"),
-    Sensor("ritmo_diario", "Ritmo de archivado", "GiB", "mdi:chart-line",
+    Sensor("ficheros", "files", N_("Ficheros archivados"), "", "mdi:file-multiple", state_class="measurement"),
+    Sensor("espacio_usado", "used_space", N_("Espacio usado"), "GiB", "mdi:harddisk", state_class="measurement"),
+    Sensor("espacio_pct", "used_space_pct", N_("Espacio usado (%)"), "%", "mdi:gauge", state_class="measurement"),
+    Sensor("dias_hasta_purga", "days_until_purge", N_("Días hasta la purga"), "d", "mdi:calendar-clock"),
+    Sensor("manda", "limited_by", N_("Qué limita la retención"), icon="mdi:scale-balance"),
+    Sensor("ritmo_diario", "daily_rate", N_("Ritmo de archivado"), "GiB", "mdi:chart-line",
            state_class="measurement"),
-    Sensor("eventos_hoy", "Eventos hoy", "", "mdi:motion-sensor",
+    Sensor("eventos_hoy", "events_today", N_("Eventos hoy"), "", "mdi:motion-sensor",
            state_class="total_increasing"),
-    Sensor("archivados_hoy", "Archivados hoy", "", "mdi:content-save-check",
+    Sensor("archivados_hoy", "archived_today", N_("Archivados hoy"), "", "mdi:content-save-check",
            state_class="total_increasing"),
-    Sensor("cola", "Cola de archivado", "", "mdi:tray-full",
+    Sensor("cola", "queue", N_("Cola de archivado"), "", "mdi:tray-full",
            state_class="measurement", entity_category="diagnostic"),
-    Sensor("dropbox_cola", "Cola de Dropbox", "", "mdi:cloud-upload",
+    Sensor("dropbox_cola", "dropbox_queue", N_("Cola de Dropbox"), "", "mdi:cloud-upload",
            state_class="measurement", entity_category="diagnostic"),
-    Sensor("dropbox_ficheros", "Ficheros en Dropbox", "", "mdi:cloud-check",
+    Sensor("dropbox_ficheros", "dropbox_files", N_("Ficheros en Dropbox"), "", "mdi:cloud-check",
            state_class="measurement", entity_category="diagnostic"),
-    Sensor("errores", "Errores", "", "mdi:alert-circle",
+    Sensor("errores", "errors", N_("Errores"), "", "mdi:alert-circle",
            state_class="measurement", entity_category="diagnostic"),
-    Sensor("huecos", "Huecos de grabación", "", "mdi:filmstrip-off",
+    Sensor("huecos", "gaps", N_("Huecos de grabación"), "", "mdi:filmstrip-off",
            state_class="measurement", entity_category="diagnostic"),
-    Sensor("por_evento", "Segundos por evento", "s", "mdi:timer-outline",
+    Sensor("por_evento", "seconds_per_event", N_("Segundos por evento"), "s", "mdi:timer-outline",
            state_class="measurement", entity_category="diagnostic"),
 ]
 
 BINARY_SENSORS = [
-    ("problema", "Problema", "problem", "mdi:alert"),
-    ("mqtt", "Conexión con Frigate", "connectivity", "mdi:transit-connection-variant"),
+    ("problema", "problem", N_("Problema"), "problem", "mdi:alert"),
+    ("mqtt", "mqtt", N_("Conexión con Frigate"), "connectivity",
+     "mdi:transit-connection-variant"),
 ]
 
 
@@ -98,10 +102,15 @@ class HaDiscovery:
         return {
             "identifiers": [self.node],
             "name": "FrigateVault",
-            "manufacturer": "charlie",
-            "model": "Archivador de eventos de Frigate",
+            "manufacturer": "FrigateVault",
+            "model": tr("Archivador de eventos de Frigate"),
             "sw_version": self.version,
         }
+
+    def _object_id(self, key: str, slug: str) -> str:
+        """El nombre con que HA crea la entidad la primera vez. Las que ya
+        existen no lo cambian aunque se cambie el idioma."""
+        return f"{self.node}_{key if i18n.language() == i18n.SOURCE else slug}"
 
     # -- anuncio -----------------------------------------------------------
 
@@ -111,13 +120,13 @@ class HaDiscovery:
         n = 0
         for s in SENSORS:
             cfg = {
-                "name": s.name,
+                "name": tr(s.name),
                 "unique_id": f"{self.node}_{s.key}",
                 # Home Assistant va cambiando `object_id` por `default_entity_id`.
                 # Se mandan los dos; las entidades que ya existen no cambian de
                 # nombre, porque las reconoce por `unique_id`.
-                "object_id": f"{self.node}_{s.key}",
-                "default_entity_id": f"sensor.{self.node}_{s.key}",
+                "object_id": self._object_id(s.key, s.slug),
+                "default_entity_id": f"sensor.{self._object_id(s.key, s.slug)}",
                 "state_topic": self.state_topic,
                 "value_template": f"{{{{ value_json.{s.key} }}}}",
                 "availability_topic": self.availability_topic,
@@ -137,12 +146,12 @@ class HaDiscovery:
                             json.dumps(cfg, ensure_ascii=False), retain=True):
                 n += 1
 
-        for key, name, clase, icono in BINARY_SENSORS:
+        for key, slug, name, clase, icono in BINARY_SENSORS:
             cfg = {
-                "name": name,
+                "name": tr(name),
                 "unique_id": f"{self.node}_{key}",
-                "object_id": f"{self.node}_{key}",
-                "default_entity_id": f"binary_sensor.{self.node}_{key}",
+                "object_id": self._object_id(key, slug),
+                "default_entity_id": f"binary_sensor.{self._object_id(key, slug)}",
                 "state_topic": self.state_topic,
                 "value_template": f"{{{{ value_json.{key} }}}}",
                 "payload_on": "ON", "payload_off": "OFF",
@@ -193,7 +202,7 @@ def build_state(status: dict, forecast: dict, hoy: dict) -> dict:
 
     dias = forecast.get("days")
     return {
-        "estado": salud["state"],
+        "estado": tr(salud["state"]),
         "motivo": salud["reason"],
         "detalle": salud["reason"],        # nombre antiguo, por si alguien lo lee
         # Solo las fallas de conjunto. Una advertencia se ve en `estado` y en el
@@ -207,7 +216,7 @@ def build_state(status: dict, forecast: dict, hoy: dict) -> dict:
         # `days` es None cuando el límite no se alcanza nunca; se manda
         # "unknown" para que HA no lo tome por cero.
         "dias_hasta_purga": round(dias, 1) if isinstance(dias, (int, float)) else "unknown",
-        "manda": forecast.get("binding", "desconocido"),
+        "manda": tr(forecast.get("binding", N_("desconocido"))),
         "ritmo_diario": round(forecast.get("daily_bytes", 0) / GIB, 2),
         "eventos_hoy": hoy.get("eventos", 0),
         "archivados_hoy": hoy.get("archivados", 0),

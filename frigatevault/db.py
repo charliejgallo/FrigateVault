@@ -623,12 +623,13 @@ class Store:
                 "   AND name=(SELECT rel_path FROM files WHERE id=?)",
                 (f"no se subió: {reason}"[:500], time.time(), DROPBOX, file_id))
 
-    def files_in_dropbox_older_than(self, cutoff: float) -> list[FileRow]:
+    def files_in_dropbox_older_than(self, cutoff: float, *, limit: int = 0) -> list[FileRow]:
         with self._lock:
             rows = self.conn.execute(
                 "SELECT id,event_id,kind,rel_path,size,event_time,nas_state,dbx_state"
-                " FROM files WHERE dbx_state=? AND event_time < ? ORDER BY event_time",
-                (STORED, cutoff)).fetchall()
+                " FROM files WHERE dbx_state=? AND event_time < ? ORDER BY event_time"
+                " LIMIT ?",
+                (STORED, cutoff, limit or -1)).fetchall()
         return [FileRow(**dict(r)) for r in rows]
 
     def dropbox_path(self, file_id: int) -> str | None:
@@ -637,10 +638,17 @@ class Store:
                                   (file_id,)).fetchone()
         return r["dbx_path"] if r else None
 
-    def mark_dbx_purged(self, file_id: int) -> None:
+    def mark_dbx_purged(self, file_ids: list[int]) -> None:
+        now = time.time()
         with self._lock:
-            self.conn.execute("UPDATE files SET dbx_state=?, dbx_at=? WHERE id=?",
-                              (PURGED, time.time(), file_id))
+            self.conn.execute("BEGIN")
+            try:
+                self.conn.executemany("UPDATE files SET dbx_state=?, dbx_at=? WHERE id=?",
+                                      [(PURGED, now, i) for i in file_ids])
+                self.conn.execute("COMMIT")
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
 
     # -- marcado -----------------------------------------------------------
 

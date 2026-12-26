@@ -8,6 +8,8 @@ FrigateVault hears about every event over MQTT, cuts its video out of Frigate's
 recordings over SMB, stores it on the NAS for as long as you choose, and keeps an
 optional second copy on Dropbox.
 
+![Event browser with filters by camera, label and time of day](docs/images/events.jpg)
+
 - **No Frigate API, no mounts, no privileges.** MQTT to find out, SMB in
   userspace to read, ffmpeg to cut without re-encoding.
 - **Read-only on the source.** It never writes to or deletes from Frigate.
@@ -16,12 +18,23 @@ optional second copy on Dropbox.
 - **Web panel** with an event browser and player, and **19 Home Assistant
   entities** through MQTT Discovery.
 - **Tells a lost video from a broken system** (see [Health](#health)).
+- **English, Spanish and Portuguese** (see [Languages](#languages)).
 
 It has been running in one house since September 2026, archiving a few thousand
 events a day.
 
-> The panel, the entity names and the code comments are in Spanish. The
-> documentation is in English.
+> The cameras and events in these pictures are made up: they come from
+> [`tools/demo.py`](tools/demo.py). Code comments, logs and the command line are in
+> Spanish.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Overview: videos not synced, activity, usage and Dropbox](docs/images/overview.jpg) | ![Player with frame stepping, speed, zoom and stars](docs/images/player.jpg) |
+| **Overview** — health, activity, usage and what is waiting | **Player** — frame by frame, up to 4×, zoom, stars, direct links |
+| ![Retention simulator](docs/images/simulator.jpg) | <img src="docs/images/mobile.jpg" width="260" alt="The panel on a phone in dark mode"> |
+| **Simulator** — what a set of filters costs, from your own history | **On a phone** — light or dark, following the system |
 
 ## How it works
 
@@ -56,11 +69,11 @@ to the ZimaOS home screen: [docs/INSTALL.md](docs/INSTALL.md).
 One lost video out of thousands is not the same as the archive being down, so
 there are three states:
 
-| State | Meaning | `binary_sensor.frigatevault_problema` |
+| State | Meaning | `binary_sensor.frigatevault_problem` |
 |---|---|---|
 | `ok` | Everything works | off |
-| `advertencia` (warning) | A few videos ran out of retries; the rest works | off |
-| `problema` (problem) | Something that affects everything, or too many lost videos | **on** |
+| `warning` | A few videos ran out of retries; the rest works | off |
+| `problem` | Something that affects everything, or too many lost videos | **on** |
 
 **Always a problem**, after a grace period so a short blip does not count:
 
@@ -105,16 +118,35 @@ dashboard or in an automation:
 
 | Entity | What it is |
 |---|---|
-| `sensor.frigatevault_estado` | `ok`, `advertencia`, `problema` or `arrancando` |
-| `sensor.frigatevault_motivo` | The reason, in a short sentence |
-| `sensor.frigatevault_sin_sincronizar` | Videos not synced, reviewed or not |
-| `binary_sensor.frigatevault_problema` | On only for real problems |
+| `sensor.frigatevault_state` | `ok`, `warning`, `problem` or `starting` |
+| `sensor.frigatevault_reason` | The reason, in a short sentence |
+| `sensor.frigatevault_unsynced_videos` | Videos not synced, reviewed or not |
+| `binary_sensor.frigatevault_problem` | On only for real problems |
 | `binary_sensor.frigatevault_mqtt` | Connection with Frigate |
 
 If the MQTT broker itself is down, FrigateVault cannot reach Home Assistant
 either: its entities become `unavailable`. Alert on that too.
 
 Alerts are also published as JSON on `frigatevault/alert`.
+
+These are the names of an installation that started in English or Portuguese. One
+that started in Spanish has `sensor.frigatevault_estado`, `_motivo`,
+`_sin_sincronizar` and `binary_sensor.frigatevault_problema`.
+
+## Languages
+
+New installations start in English. Set `FV_LANG` to `es` or `pt` before the first
+start, or change it later under **Settings → Language**. It is one setting for the
+whole installation: panel, alerts and Home Assistant.
+
+Changing it later keeps every entity id, so dashboards do not break. It does change
+the displayed names and the text of the state and reason sensors: an automation
+that compares `sensor.frigatevault_state` with `problem` needs updating. Prefer
+`binary_sensor.frigatevault_problem`, which is `on` or `off` in every language.
+
+To add a language, copy [`frigatevault/web/i18n/en.json`](frigatevault/web/i18n/en.json)
+to a file named after its code and translate the values. It appears in the panel on
+its own, and the tests report anything missing.
 
 ## What protects the archive
 
@@ -141,6 +173,15 @@ cp config.example.json config.local.json && chmod 600 config.local.json
 .venv/bin/python -m frigatevault.cli purge            # simulates; --apply deletes
 .venv/bin/python -m frigatevault.cli reconcile        # disk against database
 .venv/bin/python -m frigatevault.cli dropbox status
+```
+
+## Demo
+
+The real panel on made-up data, without Frigate, a NAS or Dropbox. It needs ffmpeg
+and `rsvg-convert`:
+
+```bash
+.venv/bin/python tools/demo.py
 ```
 
 ## Tests
@@ -170,5 +211,6 @@ itself without `config.local.json`.
 | `retention.py` | Purge by age and space, forecast, reconciliation |
 | `simulator.py` | Prices a set of filters with your own history |
 | `dropbox.py`, `dropbox_sync.py` | PKCE authorization, uploads, queue and retention |
+| `i18n.py`, `web/i18n/` | Languages |
 | `browse.py`, `media.py` | Event browser and thumbnails |
 | `api.py`, `web/` | Panel |

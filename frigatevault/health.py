@@ -22,7 +22,10 @@ from __future__ import annotations
 import time
 from dataclasses import asdict, dataclass, field
 
-OK, WARNING, PROBLEM, STARTING = "ok", "advertencia", "problema", "arrancando"
+from .i18n import N_, tr
+
+OK = "ok"
+WARNING, PROBLEM, STARTING = N_("advertencia"), N_("problema"), N_("arrancando")
 
 MINUTO = 60.0
 HORA = 3600.0
@@ -81,9 +84,9 @@ class Health:
     @property
     def reason(self) -> str:
         if self.state == STARTING:
-            return "arrancando"
+            return tr("arrancando")
         if not self.issues:
-            return "todo en orden"
+            return tr("todo en orden")
         texto = "; ".join(i.short for i in self.issues)
         return texto if len(texto) <= MAX_REASON else texto[:MAX_REASON - 1] + "…"
 
@@ -99,7 +102,7 @@ def _hace(segundos: float) -> str:
 
 
 def _videos(n: int) -> str:
-    return "1 vídeo" if n == 1 else f"{n} vídeos"
+    return tr("1 vídeo") if n == 1 else tr("{0} vídeos", n)
 
 
 def _infrastructure(st: dict, now: float) -> list[Issue]:
@@ -117,79 +120,84 @@ def _infrastructure(st: dict, now: float) -> list[Issue]:
     # -- Frigate: el broker, el propio Frigate y su carpeta de grabaciones
     if not m.get("connected") and caido(m.get("down_since")) and m.get("rejected"):
         # Aparte de «no responde» porque el arreglo es otro: esperar no sirve.
-        out.append(Issue("mqtt", PROBLEM, "MQTT rechaza el usuario o la contraseña",
-                         "MQTT rechaza las credenciales",
-                         f"El broker de Frigate está vivo pero no deja entrar "
-                         f"({m['rejected']}) desde hace {_hace(now - m['down_since'])}. "
-                         f"Hay que corregir el usuario o la contraseña en config.json."))
+        out.append(Issue("mqtt", PROBLEM, tr("MQTT rechaza el usuario o la contraseña"),
+                         tr("MQTT rechaza las credenciales"),
+                         tr("El broker de Frigate está vivo pero no deja entrar ({0}) "
+                            "desde hace {1}. Hay que corregir el usuario o la contraseña "
+                            "en config.json.",
+                            m['rejected'], _hace(now - m['down_since']))))
     elif not m.get("connected") and caido(m.get("down_since")):
-        out.append(Issue("mqtt", PROBLEM, "sin conexión con Frigate (MQTT)",
-                         "Sin conexión con Frigate",
-                         f"El broker MQTT no responde desde hace "
-                         f"{_hace(now - m['down_since'])}: no se está enterando de "
-                         f"ningún evento nuevo."))
+        out.append(Issue("mqtt", PROBLEM, tr("sin conexión con Frigate (MQTT)"),
+                         tr("Sin conexión con Frigate"),
+                         tr("El broker MQTT no responde desde hace {0}: no se está "
+                            "enterando de ningún evento nuevo.",
+                            _hace(now - m['down_since']))))
     elif caido(m.get("frigate_offline_since")):
-        out.append(Issue("frigate", PROBLEM, "Frigate está parado",
-                         "Frigate está parado",
-                         f"El broker responde, pero Frigate se anuncia como "
-                         f"desconectado desde hace "
-                         f"{_hace(now - m['frigate_offline_since'])}."))
+        out.append(Issue("frigate", PROBLEM, tr("Frigate está parado"),
+                         tr("Frigate está parado"),
+                         tr("El broker responde, pero Frigate se anuncia como desconectado "
+                            "desde hace {0}.",
+                            _hace(now - m['frigate_offline_since']))))
     if caido(share.get("down_since")):
-        out.append(Issue("share", PROBLEM, "no se puede leer la carpeta de Frigate",
-                         "La carpeta de Frigate no responde",
-                         f"Hace {_hace(now - share['down_since'])} que no se puede leer: "
-                         f"{share.get('error') or 'sin respuesta'}. Los vídeos quedan "
-                         f"en espera, sin gastar intentos."))
+        out.append(Issue("share", PROBLEM, tr("no se puede leer la carpeta de Frigate"),
+                         tr("La carpeta de Frigate no responde"),
+                         tr("Hace {0} que no se puede leer: {1}. Los vídeos quedan en "
+                            "espera, sin gastar intentos.",
+                            _hace(now - share['down_since']), share.get('error') or tr("sin respuesta"))))
 
     # -- NAS
     if caido(nas.get("down_since")):
-        out.append(Issue("nas", PROBLEM, "no se puede escribir en el NAS",
-                         "El NAS no está disponible",
-                         f"Hace {_hace(now - nas['down_since'])} que no se puede escribir "
-                         f"en el archivo: {nas.get('error') or 'sin respuesta'}."))
+        out.append(Issue("nas", PROBLEM, tr("no se puede escribir en el NAS"),
+                         tr("El NAS no está disponible"),
+                         tr("Hace {0} que no se puede escribir en el archivo: {1}.",
+                            _hace(now - nas['down_since']), nas.get('error') or tr("sin respuesta"))))
     total = nas.get("total") or 0
     if total and nas.get("free", total) / total < MIN_FREE:
-        out.append(Issue("espacio", PROBLEM, "disco del NAS casi lleno",
-                         "Queda poco disco en el NAS",
-                         f"Libre {100 * nas['free'] / total:.1f} % del disco. No es el tope "
-                         f"configurado, que se purga solo: es el disco entero."))
+        out.append(Issue("espacio", PROBLEM, tr("disco del NAS casi lleno"),
+                         tr("Queda poco disco en el NAS"),
+                         tr("Libre {0:.1f} % del disco. No es el tope configurado, que se "
+                            "purga solo: es el disco entero.",
+                            100 * nas['free'] / total)))
 
     purga = st.get("last_purge") or {}
     if purga.get("errors") and not purga.get("deleted") and not purga.get("dry_run"):
-        out.append(Issue("purga", PROBLEM, "la purga no consigue borrar",
-                         "La purga no consigue borrar",
-                         f"El archivo seguirá creciendo: {purga['errors'][0]}"))
+        out.append(Issue("purga", PROBLEM, tr("la purga no consigue borrar"),
+                         tr("La purga no consigue borrar"),
+                         tr("El archivo seguirá creciendo: {0}", purga['errors'][0])))
 
     # -- Dropbox
     if d.get("needs_authorization"):
-        out.append(Issue("dropbox_auth", PROBLEM, "Dropbox necesita autorización",
-                         "Dropbox necesita autorización",
-                         d.get("last_error") or "La copia fuera de casa está parada."))
+        out.append(Issue("dropbox_auth", PROBLEM, tr("Dropbox necesita autorización"),
+                         tr("Dropbox necesita autorización"),
+                         d.get("last_error") or tr("La copia fuera de casa está parada.")))
     if d.get("full_since"):
-        out.append(Issue("dropbox_lleno", PROBLEM, "Dropbox está lleno",
-                         "No queda espacio en Dropbox",
-                         "La cola espera intacta; libera espacio o baja la retención."))
+        out.append(Issue("dropbox_lleno", PROBLEM, tr("Dropbox está lleno"),
+                         tr("No queda espacio en Dropbox"),
+                         tr("La cola espera intacta; libera espacio o baja la retención.")))
     # Sin nada esperando, un corte viejo no dice nada: nadie lo ha vuelto a probar.
     if d.get("pending") and caido(d.get("down_since"), GRACE_DROPBOX):
-        out.append(Issue("dropbox_red", PROBLEM, "Dropbox no responde",
-                         "Dropbox no responde",
-                         f"Hace {_hace(now - d['down_since'])} que no se consigue subir "
-                         f"nada. La cola espera intacta."))
+        out.append(Issue("dropbox_red", PROBLEM, tr("Dropbox no responde"),
+                         tr("Dropbox no responde"),
+                         tr("Hace {0} que no se consigue subir nada. La cola espera "
+                            "intacta.",
+                            _hace(now - d['down_since']))))
     cola = d.get("queue_growth") or {}
     if (d.get("pending") or 0) > QUEUE_ALARM and cola.get("growing"):
         out.append(Issue("dropbox_cola", PROBLEM,
-                         f"la cola de Dropbox crece ({d['pending']})",
-                         "La cola de Dropbox crece",
-                         f"Hay {d['pending']} ficheros esperando y hace una hora había "
-                         f"{cola.get('before', 0)}: entran más de los que salen."))
+                         tr("la cola de Dropbox crece ({0})", d['pending']),
+                         tr("La cola de Dropbox crece"),
+                         tr("Hay {0} ficheros esperando y hace una hora había {1}: entran "
+                            "más de los que salen.",
+                            d['pending'], cola.get('before', 0))))
 
     # -- el propio archivado
     if c.get("last_dropped_at") and now - c["last_dropped_at"] < HORA:
-        out.append(Issue("cola_llena", PROBLEM, "la cola de archivado se desborda",
-                         "La cola de archivado se desborda",
-                         f"{c.get('dropped', 0)} evento(s) no cupieron en la cola y se "
-                         f"dejaron para después. El archivado no da abasto: aprieta los "
-                         f"filtros o sube los trabajadores."))
+        out.append(Issue("cola_llena", PROBLEM, tr("la cola de archivado se desborda"),
+                         tr("La cola de archivado se desborda"),
+                         tr("{0} evento(s) no cupieron en la cola y se dejaron para "
+                            "después. El archivado no da abasto: aprieta los filtros o "
+                            "sube los trabajadores.",
+                            c.get('dropped', 0))))
 
     # El aviso que más importa: parecer sano sin estar archivando. Si el broker o
     # el share ya están señalados, esto sería repetir la misma avería.
@@ -199,11 +207,11 @@ def _infrastructure(st: dict, now: float) -> list[Issue]:
             and (st.get("uptime") or 0) >= MIN_UPTIME_QUIET
             and now - ultimo > QUIET_HOURS * HORA):
         out.append(Issue("sin_archivar", PROBLEM,
-                         f"no se archiva nada desde hace {_hace(now - ultimo)}",
-                         "No se archiva nada desde hace horas",
-                         f"El último evento archivado es de hace {_hace(now - ultimo)}. "
-                         f"Nada ha dado error, así que conviene mirar si Frigate está "
-                         f"detectando."))
+                         tr("no se archiva nada desde hace {0}", _hace(now - ultimo)),
+                         tr("No se archiva nada desde hace horas"),
+                         tr("El último evento archivado es de hace {0}. Nada ha dado "
+                            "error, así que conviene mirar si Frigate está detectando.",
+                            _hace(now - ultimo))))
     return out
 
 
@@ -215,29 +223,30 @@ def _videos_perdidos(st: dict, th: Thresholds) -> list[Issue]:
 
     motivos = []
     if n >= th.many:
-        motivos.append(f"{_videos(n)} sin sincronizar (límite {th.many})")
+        motivos.append(tr("{0} sin sincronizar (límite {1})", _videos(n), th.many))
     seguidos = f.get("burst") or 0
     if seguidos >= th.burst:
-        motivos.append(f"{_videos(seguidos)} fallidos en {th.burst_minutes:.0f} min")
+        motivos.append(tr("{0} fallidos en {1:.0f} min",
+                          _videos(seguidos), th.burst_minutes))
     dia, eventos = f.get("last_day") or 0, f.get("events_last_day") or 0
     if eventos and dia >= th.percent_min and 100.0 * dia / eventos >= th.percent:
-        motivos.append(f"falla el {100.0 * dia / eventos:.1f} % de lo de hoy")
+        motivos.append(tr("falla el {0:.1f} % de lo de hoy", 100.0 * dia / eventos))
 
-    resto = ("Están en la lista de fallidos, con su motivo: se pueden reintentar o "
-             "marcar como revisados.")
+    resto = tr("Están en la lista de fallidos, con su motivo: se pueden reintentar o "
+               "marcar como revisados.")
     if motivos:
         return [Issue("videos_fallidos", PROBLEM, "; ".join(motivos),
-                      f"{_videos(n)} sin sincronizar",
+                      tr("{0} sin sincronizar", _videos(n)),
                       f"{motivos[0][0].upper()}{motivos[0][1:]}. {resto}")]
 
-    corto = f"{_videos(n)} sin sincronizar"
+    corto = tr("{0} sin sincronizar", _videos(n))
     u = f.get("latest") or {}
     if n == 1 and u:
-        cuando = time.strftime("%d/%m %H:%M", time.localtime(u.get("event_time") or 0))
+        cuando = time.strftime(tr("%d/%m %H:%M"), time.localtime(u.get("event_time") or 0))
         destino = "Dropbox" if u.get("dest") == "dropbox" else "NAS"
         corto += f" ({destino}): {u.get('camera')}, {cuando}"
-    return [Issue("videos_fallidos", WARNING, corto, f"{_videos(n)} sin sincronizar",
-                  f"Agotaron los reintentos; el resto funciona. {resto}")]
+    return [Issue("videos_fallidos", WARNING, corto, tr("{0} sin sincronizar", _videos(n)),
+                  tr("Agotaron los reintentos; el resto funciona. {0}", resto))]
 
 
 def evaluate(status: dict, thresholds: Thresholds | None = None,

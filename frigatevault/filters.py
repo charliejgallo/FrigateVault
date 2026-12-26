@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .i18n import tr
+
 
 @dataclass
 class VideoFilter:
@@ -37,26 +39,28 @@ class VideoFilter:
         muestra y sin él no hay forma de entender por qué falta un vídeo.
         """
         if not self.enabled:
-            return False, "vídeo desactivado"
+            return False, tr("vídeo desactivado")
         if self.exclude_cameras and camera in self.exclude_cameras:
-            return False, f"cámara {camera} excluida"
+            return False, tr("cámara {0} excluida", camera)
         if self.cameras and camera not in self.cameras:
-            return False, f"cámara {camera} no está en la lista"
+            return False, tr("cámara {0} no está en la lista", camera)
         if self.labels and label not in self.labels:
-            return False, f"etiqueta {label!r} no está en la lista"
+            return False, tr("etiqueta {0!r} no está en la lista", label)
         if score < self.min_score:
-            return False, f"score {score:.2f} < {self.min_score:.2f}"
+            return False, tr("score {0:.2f} < {1:.2f}", score, self.min_score)
 
         if end is not None:
             dur = end - start
             if dur < self.min_duration:
-                return False, f"dura {dur:.1f}s, menos del mínimo {self.min_duration:.0f}s"
+                return False, tr("dura {0:.1f}s, menos del mínimo {1:.0f}s",
+                                 dur, self.min_duration)
             if self.max_duration and dur > self.max_duration:
-                return False, f"dura {dur:.1f}s, más del máximo {self.max_duration:.0f}s"
+                return False, tr("dura {0:.1f}s, más del máximo {1:.0f}s",
+                                 dur, self.max_duration)
 
         if self.hours:
             h = datetime.fromtimestamp(start).hour
             if h not in self.hours:
-                return False, f"hora {h:02d} fuera de la franja"
+                return False, tr("hora {0:02d} fuera de la franja", h)
 
-        return True, "acepta"
+        return True, tr("acepta")

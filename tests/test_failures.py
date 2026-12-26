@@ -89,8 +89,10 @@ class DropboxFalso:
                 raise e
         self.subidos.append(remoto)
 
-    def delete(self, remoto):
-        pass
+    MAX_LOTE = 1000
+
+    def delete_batch(self, rutas):
+        return ["" for _ in rutas]
 
     def space_usage(self):
         return {"used": 1, "allocated": 2}

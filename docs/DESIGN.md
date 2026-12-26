@@ -71,6 +71,18 @@ Dropbox has its own queue, newest first: if there is a backlog, what matters mos
 off-site is what just happened. A `429` pauses the whole batch, and the number of
 parallel uploads adapts to how often Dropbox complains.
 
+### Deleting from Dropbox
+
+Expired files used to be deleted one request at a time, about 1.5 per second, and
+at most 500 per hour. With a few thousand files expiring every day that barely
+kept up, and a backlog of 25,000 built up unnoticed. Nothing was uploaded while
+it deleted, either.
+
+Now they go in batches of up to 1,000 (`files/delete_batch`), with an upload round
+between batches, and it keeps going until nothing is expired. Dropbox reports a
+result per file: only what it confirms, or says is already gone, is marked as
+deleted.
+
 ## An outage is not a failure
 
 The incident behind the current model: the Frigate server went down while one event

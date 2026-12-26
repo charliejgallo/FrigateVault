@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from .i18n import tr
+
 log = logging.getLogger(__name__)
 
 AUTH_URL = "https://www.dropbox.com/oauth2/authorize"
@@ -157,7 +159,7 @@ class DropboxClient:
             return self._client.post(url, **kw)
         except httpx.TransportError as e:
             raise DropboxNetworkError(
-                f"sin conexión con Dropbox ({type(e).__name__})") from e
+                tr("sin conexión con Dropbox ({0})", type(e).__name__)) from e
 
     @property
     def configured(self) -> bool:
@@ -171,12 +173,12 @@ class DropboxClient:
             "client_id": app_key, "code_verifier": verifier,
         })
         if r.status_code != 200:
-            raise DropboxAuthError(f"Dropbox rechazó el código: {r.text[:300]}")
+            raise DropboxAuthError(tr("Dropbox rechazó el código: {0}", r.text[:300]))
         d = r.json()
         if not d.get("refresh_token"):
             raise DropboxAuthError(
-                "Dropbox no devolvió refresh token. La autorización debe pedirse con "
-                "token_access_type=offline.")
+                tr("Dropbox no devolvió refresh token. La autorización debe pedirse "
+                  "con token_access_type=offline."))
         t = Tokens(app_key=app_key, refresh_token=d["refresh_token"],
                    access_token=d.get("access_token", ""),
                    expires_at=time.time() + float(d.get("expires_in", 14400)) - 300,
@@ -195,7 +197,7 @@ class DropboxClient:
         with self._lock:
             t = self.tokens
             if not t.configured:
-                raise DropboxAuthError("Dropbox no está autorizado todavía")
+                raise DropboxAuthError(tr("Dropbox no está autorizado todavía"))
             if t.access_token and time.time() < t.expires_at:
                 return t.access_token
             r = self._post(TOKEN_URL, data={
@@ -204,7 +206,8 @@ class DropboxClient:
             })
             if r.status_code != 200:
                 raise DropboxAuthError(
-                    f"no se pudo renovar el acceso ({r.status_code}); hay que reautorizar")
+                    tr("no se pudo renovar el acceso ({0}); hay que reautorizar",
+                      r.status_code))
             d = r.json()
             t.access_token = d["access_token"]
             t.expires_at = time.time() + float(d.get("expires_in", 14400)) - 300
@@ -231,14 +234,14 @@ class DropboxClient:
             espera = float(r.headers.get("Retry-After", 60))
             raise RateLimited(espera)
         if r.status_code == 401:
-            raise DropboxAuthError("Dropbox rechazó el acceso; hay que reautorizar")
+            raise DropboxAuthError(tr("Dropbox rechazó el acceso; hay que reautorizar"))
         if r.status_code >= 500:
             # Avería suya, no de lo que se sube: como si no hubiera red.
-            raise DropboxNetworkError(f"Dropbox tiene problemas (HTTP {r.status_code})")
+            raise DropboxNetworkError(tr("Dropbox tiene problemas (HTTP {0})", r.status_code))
         if r.status_code >= 400:
             texto = r.text[:600]
             if "insufficient_space" in texto:
-                raise DropboxFull("no queda espacio en Dropbox")
+                raise DropboxFull(tr("no queda espacio en Dropbox"))
             # Falta un permiso en la app: es de configuración, no del fichero.
             if "required scope" in texto or "missing_scope" in texto:
                 permiso = ""
@@ -246,10 +249,11 @@ class DropboxClient:
                 if m:
                     permiso = f" '{m.group(1)}'"
                 raise DropboxAuthError(
-                    f"a tu app de Dropbox le falta el permiso{permiso}. Márcalo en la "
-                    f"pestaña Permissions, pulsa Submit, y vuelve a autorizar aquí: el "
-                    f"token actual se emitió sin ese permiso y no lo gana solo.")
-            raise DropboxError(f"Dropbox devolvió {r.status_code}: {texto[:300]}")
+                    tr("a tu app de Dropbox le falta el permiso{0}. Márcalo en la pestaña "
+                      "Permissions, pulsa Submit, y vuelve a autorizar aquí: el token "
+                      "actual se emitió sin ese permiso y no lo gana solo.",
+                      permiso))
+            raise DropboxError(tr("Dropbox devolvió {0}: {1}", r.status_code, texto[:300]))
         return r
 
     def account(self) -> dict:
@@ -327,13 +331,37 @@ class DropboxClient:
                 }, content=True), content=b""))
         return r.json()
 
-    def delete(self, remote_path: str) -> None:
-        try:
-            self._check(self._post(f"{API}/files/delete_v2",
-                                          headers=self._headers(),
-                                          json={"path": remote_path}))
-        except DropboxError as e:
+    MAX_LOTE = 1000             # lo que admite `delete_batch` por petición
+
+    def delete_batch(self, paths: list[str], *, timeout: float = 120.0) -> list[str]:
+        """Borra muchos de una vez. Devuelve, por cada uno, su error o "".
+
+        De uno en uno salían a 1,5 por segundo, que con miles de ficheros al día
+        es menos de lo que vence. Dropbox suele contestar con un trabajo en
+        segundo plano y hay que preguntarle hasta que acabe.
+        """
+        if not paths:
+            return []
+        r = self._check(self._post(f"{API}/files/delete_batch", headers=self._headers(),
+                                   json={"entries": [{"path": p} for p in paths]})).json()
+        fin, espera, trabajo = time.time() + timeout, 0.5, ""
+        while r.get(".tag") in ("async_job_id", "in_progress"):
+            trabajo = r.get("async_job_id") or trabajo
+            if time.time() > fin:
+                # Puede que termine igual: la próxima vez saldrán como «ya no
+                # están», que cuenta como borrado.
+                raise DropboxNetworkError(tr("Dropbox no terminó de borrar a tiempo"))
+            time.sleep(espera)
+            espera = min(espera * 1.5, 5.0)
+            r = self._check(self._post(f"{API}/files/delete_batch/check",
+                                       headers=self._headers(),
+                                       json={"async_job_id": trabajo})).json()
+        entradas = r.get("entries")
+        if r.get(".tag") != "complete" or entradas is None or len(entradas) != len(paths):
+            raise DropboxError(tr("Dropbox no pudo borrar el lote: {0}", str(r)[:200]))
+        out = []
+        for e in entradas:
+            texto = "" if e.get(".tag") == "success" else json.dumps(e)
             # Que ya no esté es el resultado buscado, no un fallo.
-            if "path_lookup/not_found" in str(e) or "path/not_found" in str(e):
-                return
-            raise
+            out.append("" if "not_found" in texto else texto[:200])
+        return out

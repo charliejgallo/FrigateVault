@@ -27,9 +27,11 @@ from .auth import COOKIE, SessionStore, Throttle, verify_password
 
 from . import config as cfgmod
 from . import browse as browsemod
+from . import i18n
 from . import media as mediamod
 from .dropbox import DropboxAuthError, DropboxError, authorize_url, pkce_pair
 from .filters import VideoFilter
+from .i18n import tr
 from .service import Service
 from .smb import SmbClient, SmbError
 
@@ -44,13 +46,14 @@ throttle = Throttle()
 
 # Lo único que responde sin sesión. `/healthz` no dice nada del archivo: solo si
 # el servicio está vivo, que es lo que necesita el healthcheck del contenedor.
-PUBLIC_PATHS = {"/healthz", "/api/login", "/api/auth", "/icon.svg", "/favicon.ico"}
+PUBLIC_PATHS = {"/healthz", "/api/login", "/api/auth", "/icon.svg", "/favicon.ico",
+                "/i18n.js"}
 
 
 def service() -> Service:
     s = _state.get("service")
     if s is None:
-        raise HTTPException(503, "el servicio no está en marcha")
+        raise HTTPException(503, tr("el servicio no está en marcha"))
     return s
 
 
@@ -105,6 +108,7 @@ class ConfigIn(BaseModel):
     keep_clean_copies: bool = False
     filter: FilterIn = Field(default_factory=FilterIn)
     health: HealthIn | None = None     # None = dejar los que hay
+    language: str | None = None
 
 
 class PurgeIn(BaseModel):
@@ -171,7 +175,7 @@ async def require_auth(request: Request, call_next):
         return await call_next(request)
 
     if ruta.startswith("/api/"):
-        return JSONResponse({"detail": "no autenticado"}, status_code=401)
+        return JSONResponse({"detail": tr("no autenticado")}, status_code=401)
     return FileResponse(os.path.join(WEB_DIR, "login.html"), status_code=401)
 
 
@@ -213,7 +217,7 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
 
     if not verify_password(body.password, svc.cfg.password_hash):
         throttle.record_failure(quien)
-        raise HTTPException(401, "contraseña incorrecta")
+        raise HTTPException(401, tr("contraseña incorrecta"))
 
     throttle.reset(quien)
     token = sessions.create()
@@ -238,9 +242,9 @@ def set_password(body: PasswordIn, request: Request) -> dict:
     """
     svc = service()
     if svc.cfg.auth_required and not verify_password(body.current, svc.cfg.password_hash):
-        raise HTTPException(401, "la contraseña actual no es correcta")
+        raise HTTPException(401, tr("la contraseña actual no es correcta"))
     if body.new and len(body.new) < 6:
-        raise HTTPException(400, "usa al menos seis caracteres")
+        raise HTTPException(400, tr("usa al menos seis caracteres"))
 
     svc.cfg.set_password(body.new, _state["config_path"])
     mio = request.cookies.get(COOKIE)
@@ -530,7 +534,7 @@ def event_detail(event_id: str) -> dict:
         e = svc.store.conn.execute(
             "SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
         if e is None:
-            raise HTTPException(404, "no existe ese evento")
+            raise HTTPException(404, tr("no existe ese evento"))
         fs = svc.store.conn.execute(
             "SELECT id, kind, rel_path, size, gaps, gap_seconds, nas_state, dbx_state"
             "  FROM files WHERE event_id = ?", (event_id,)).fetchall()
@@ -558,11 +562,11 @@ def star_event(event_id: str, body: StarIn) -> dict:
     """
     svc = service()
     if not svc.store.set_starred(event_id, body.starred, body.note):
-        raise HTTPException(404, "no existe ese evento")
+        raise HTTPException(404, tr("no existe ese evento"))
     st = svc.store.starred_stats()
     tope = svc.cfg.max_bytes_nas or 1
     st["share_of_quota"] = st["bytes"] / tope
-    st["warning"] = ("lo marcado ya ocupa una parte importante del tope"
+    st["warning"] = (tr("lo marcado ya ocupa una parte importante del tope")
                      if st["bytes"] > tope * 0.25 else "")
     return {"ok": True, "starred": body.starred, "stats": st}
 
@@ -589,7 +593,7 @@ def _media(file_id: int):
         raise HTTPException(404, str(e))
     except mediamod.Unsafe as e:
         log.error("ruta insegura pedida: %s", e)
-        raise HTTPException(403, "ruta no permitida")
+        raise HTTPException(403, tr("ruta no permitida"))
 
 
 @app.get("/api/media/{file_id}")
@@ -652,6 +656,8 @@ def _config_out(cfg) -> dict:
         "keep_snapshots": cfg.settings.keep_snapshots,
         "keep_clean_copies": cfg.settings.keep_clean_copies,
         "health": cfg.health.as_dict(),
+        "language": cfg.language,
+        "languages": i18n.available(),
         "archive_dir": cfg.settings.archive_dir,
         "frigate_root": cfg.settings.frigate_root,
         "smb_host": cfg.smb.host,
@@ -686,8 +692,11 @@ def put_config(body: ConfigIn) -> dict:
     """
     svc = service()
     if body.retention_days_dropbox >= body.retention_days_nas:
-        raise HTTPException(400, f"la retención de Dropbox ({body.retention_days_dropbox} d) "
-                                 f"debe ser menor que la del NAS ({body.retention_days_nas} d)")
+        raise HTTPException(400, tr("la retención de Dropbox ({0} d) debe ser menor que la del NAS "
+                                    "({1} d)",
+                                    body.retention_days_dropbox, body.retention_days_nas))
+    if body.language and body.language not in i18n.available():
+        raise HTTPException(400, tr("idioma desconocido: {0}", body.language))
 
     ruta = _state["config_path"]
     with open(ruta) as f:
@@ -705,6 +714,8 @@ def put_config(body: ConfigIn) -> dict:
     raw["filter"] = body.filter.model_dump()
     if body.health:
         raw["health"] = body.health.model_dump()
+    if body.language:
+        raw["language"] = body.language
 
     tmp = ruta + ".tmp"
     with open(tmp, "w") as f:
@@ -720,6 +731,10 @@ def put_config(body: ConfigIn) -> dict:
     if body.health:
         # En el mismo objeto, que es el que tienen los avisos.
         cfg.health.__dict__.update(body.health.model_dump())
+    if body.language and body.language != cfg.language:
+        cfg.language = i18n.set_language(body.language)
+        if svc.ha:
+            svc.ha.announced = False       # vuelve a anunciar los nombres
     cfg.retention_days_nas = body.retention_days_nas
     cfg.retention_days_dropbox = body.retention_days_dropbox
     cfg.max_bytes_nas = body.max_bytes_nas
@@ -799,7 +814,7 @@ def dropbox_auth_url(body: AuthUrlIn) -> dict:
 def dropbox_authorize(body: AuthCodeIn) -> dict:
     svc = service()
     if not svc.pkce_verifier:
-        raise HTTPException(400, "pide primero el enlace de autorización")
+        raise HTTPException(400, tr("pide primero el enlace de autorización"))
     try:
         svc.dropbox.exchange_code(body.app_key.strip(), body.code, svc.pkce_verifier)
     except DropboxAuthError as e:
@@ -835,7 +850,7 @@ def dropbox_retry() -> dict:
 def dropbox_upload_now() -> dict:
     svc = service()
     if not svc.dropbox.configured:
-        raise HTTPException(400, "Dropbox no está autorizado")
+        raise HTTPException(400, tr("Dropbox no está autorizado"))
     svc.dbx.retention_days = svc.cfg.retention_days_dropbox
     r = svc.dbx.upload_batch(limit=25)
     return {"uploaded": r.uploaded, "bytes": r.bytes, "skipped": r.skipped,
@@ -877,6 +892,16 @@ def browse(path: str = "") -> dict:
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(os.path.join(WEB_DIR, "index.html"))
+
+
+@app.get("/i18n.js")
+def i18n_js() -> Response:
+    """Los textos del panel. Público porque la pantalla de entrada también los usa."""
+    datos = json.dumps({"lang": i18n.language(), "texts": i18n.texts()}, ensure_ascii=False)
+    with open(os.path.join(WEB_DIR, "i18n.js"), encoding="utf-8") as f:
+        return Response(f"const FV_I18N = {datos};\n{f.read()}",
+                        media_type="text/javascript; charset=utf-8",
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/icon.svg")

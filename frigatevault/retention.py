@@ -30,6 +30,7 @@ import time
 from dataclasses import dataclass, field
 
 from .db import FileRow, Store
+from .i18n import N_, tr
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +115,7 @@ class Purger:
         """
         full = os.path.realpath(os.path.join(self.archive_dir, rel_path))
         if full != self.archive_dir and not full.startswith(self.archive_dir + os.sep):
-            raise UnsafePath(f"{rel_path!r} queda fuera de {self.archive_dir}")
+            raise UnsafePath(tr("{0!r} queda fuera de {1}", rel_path, self.archive_dir))
         return full
 
     # -- planificación -----------------------------------------------------
@@ -137,7 +138,7 @@ class Purger:
         # Política 1: antigüedad.
         for f in stored:
             if f.event_time < cutoff:
-                condenados[f.id] = Doomed(f, "antigüedad")
+                condenados[f.id] = Doomed(f, N_("antigüedad"))
 
         # Política 2: espacio. Se cuenta sobre lo que quedaría tras la anterior.
         restante = plan.total_bytes - sum(d.row.size or 0 for d in condenados.values())
@@ -148,7 +149,7 @@ class Purger:
                     break
                 if f.id in condenados:
                     continue
-                condenados[f.id] = Doomed(f, "espacio")
+                condenados[f.id] = Doomed(f, N_("espacio"))
                 restante -= f.size or 0
 
         # Comprobación de seguridad sobre cada candidato, antes de ofrecerlo.
@@ -320,9 +321,9 @@ class Purger:
         dias_tiempo = max(0.0, self.retention_days - edad_mas_viejo)
 
         if dias_espacio < dias_tiempo:
-            manda, dias = "espacio", dias_espacio
+            manda, dias = N_("espacio"), dias_espacio
         else:
-            manda, dias = "tiempo", dias_tiempo
+            manda, dias = N_("tiempo"), dias_tiempo
 
         return {
             "used_bytes": usados,

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import timezone
 
 from .paths import Segment, coverage_gaps, hour_dir, hours_spanned, segments_in_hour, select_segments
+from .i18n import tr
 from .smb import SmbClient
 
 log = logging.getLogger(__name__)
@@ -114,7 +115,8 @@ def _ffmpeg(args: list[str]) -> str:
     proc = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args],
                           capture_output=True, text=True)
     if proc.returncode != 0:
-        raise AssemblyError(f"ffmpeg falló ({proc.returncode}): {proc.stderr.strip()[:500]}")
+        raise AssemblyError(tr("ffmpeg falló ({0}): {1}",
+                               proc.returncode, proc.stderr.strip()[:500]))
     return proc.stderr
 
 
@@ -126,7 +128,8 @@ def probe_duration(path: str) -> float:
     try:
         return float(proc.stdout.strip())
     except ValueError:
-        raise AssemblyError(f"ffprobe no devolvió duración para {path}: {proc.stderr.strip()[:200]}")
+        raise AssemblyError(tr("ffprobe no devolvió duración para {0}: {1}",
+                               path, proc.stderr.strip()[:200]))
 
 
 def _sanos(locales: list[tuple[Located, str]], *, a_fondo: bool) -> list[tuple[Located, str]]:
@@ -167,9 +170,9 @@ def assemble(smb: SmbClient, plan: Plan, out_path: str, *,
     el corte cae igualmente en el keyframe más cercano.
     """
     if not plan.located:
-        raise AssemblyError(f"no hay grabación para {plan.camera} en la ventana pedida")
+        raise AssemblyError(tr("no hay grabación para {0} en la ventana pedida", plan.camera))
     if plan.gaps and not allow_gaps:
-        raise AssemblyError(f"grabación incompleta: {len(plan.gaps)} hueco(s)")
+        raise AssemblyError(tr("grabación incompleta: {0} hueco(s)", len(plan.gaps)))
 
     tmp = workdir or tempfile.mkdtemp(prefix="fvault-")
     creado = workdir is None
@@ -199,10 +202,10 @@ def assemble(smb: SmbClient, plan: Plan, out_path: str, *,
             # Si la pieza que no se abre no es la primera, ffmpeg la salta y sale
             # con éxito: quedaría un vídeo recortado con aspecto de completo.
             if "Impossible to open" in (err := _ffmpeg(args)):
-                raise AssemblyError(f"ffmpeg se saltó un segmento: {err.strip()[:300]}")
+                raise AssemblyError(tr("ffmpeg se saltó un segmento: {0}", err.strip()[:300]))
 
-        inservible = (f"los {len(locales)} segmento(s) que guarda Frigate están vacíos "
-                      f"o dañados")
+        inservible = (tr("los {0} segmento(s) que guarda Frigate están vacíos o dañados",
+                         len(locales)))
         buenos = _sanos(locales, a_fondo=False)
         if not buenos:
             raise SourceUnusable(inservible)
@@ -227,7 +230,7 @@ def assemble(smb: SmbClient, plan: Plan, out_path: str, *,
         size = os.path.getsize(parcial)
         if size == 0:
             os.unlink(parcial)
-            raise AssemblyError("ffmpeg produjo un fichero vacío")
+            raise AssemblyError(tr("ffmpeg produjo un fichero vacío"))
         dur = probe_duration(parcial)
         # Rename atómico: un corte a mitad no deja un MP4 truncado con aspecto
         # de válido, que es lo peor que puede pasarle a un archivo de vídeo.

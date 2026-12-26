@@ -122,7 +122,8 @@ class TestRutasPublicas(unittest.TestCase):
         from frigatevault.api import PUBLIC_PATHS
         self.assertEqual(PUBLIC_PATHS,
                          {"/healthz", "/api/login", "/api/auth",
-                          "/icon.svg", "/favicon.ico"})
+                          "/icon.svg", "/favicon.ico",
+                          "/i18n.js"})
 
     def test_el_estado_no_es_publico(self):
         """`/api/status` cuenta cuánto hay archivado y de qué cámaras."""

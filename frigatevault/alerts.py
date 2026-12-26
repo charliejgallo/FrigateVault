@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 
 from . import health as healthmod
+from .i18n import N_, tr
 
 log = logging.getLogger(__name__)
 
@@ -75,9 +76,9 @@ class AlertEngine:
         # purga todos los días y este aviso se repitió 291 veces.
         dias = forecast.get("days")
         if (isinstance(dias, (int, float)) and dias <= 7 and not forecast.get("purging")):
-            out.append(Alert("purga_cerca", "aviso", "La purga empieza pronto",
-                             f"En {dias:.0f} día(s), y manda el "
-                             f"{forecast.get('binding','límite')}."))
+            out.append(Alert("purga_cerca", "aviso", tr("La purga empieza pronto"),
+                             tr("En {0:.0f} día(s), y manda el {1}.",
+                                dias, tr(forecast.get("binding", N_("límite"))))))
         return out
 
     # -- notificación ------------------------------------------------------

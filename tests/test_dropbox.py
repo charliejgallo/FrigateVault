@@ -10,6 +10,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import httpx
 
@@ -38,8 +39,11 @@ class ClienteFalso:
         self.subidos.append((local, remote))
         return {"path_display": remote}
 
-    def delete(self, remote):
-        self.borrados.append(remote)
+    MAX_LOTE = 1000
+
+    def delete_batch(self, paths):
+        self.borrados += paths
+        return ["" for _ in paths]
 
     def space_usage(self):
         return {"used": 1000, "allocated": 2000}
@@ -246,6 +250,43 @@ class TestRetencionDropbox(Base):
         c = ClienteFalso()
         self.sync(c, dias=7).purge(dry_run=False, now=self.ahora)
         self.assertEqual(c.borrados, ["/otra/ruta/rara.mp4"])
+
+    def test_por_partes_dice_si_queda_mas(self):
+        """Con mucho atraso se borra por partes, para subir algo entre medias."""
+        for i in range(5):
+            self.subir(f"Timbre/v{i}.mp4", 30 - i)
+        c = ClienteFalso()
+        s = self.sync(c, dias=7)
+        r = [s.purge(dry_run=False, now=self.ahora, limit=2) for _ in range(3)]
+        self.assertEqual([(x.deleted, x.more) for x in r],
+                         [(2, True), (2, True), (1, False)])
+        self.assertEqual(c.borrados[0], "/FrigateVault/Timbre/v0.mp4")
+
+    def test_lo_que_dropbox_no_borra_sigue_constando(self):
+        self.subir("Timbre/a.mp4", 30)
+        self.subir("Timbre/b.mp4", 29)
+
+        class Terco(ClienteFalso):
+            def delete_batch(self, paths):
+                return ["no se deja" if "a.mp4" in p else "" for p in paths]
+
+        r = self.sync(Terco(), dias=7).purge(dry_run=False, now=self.ahora, limit=2)
+        self.assertEqual((r.deleted, len(r.errors)), (1, 1))
+        self.assertEqual(self.store.dropbox_totals()["files"], 1)
+
+        class Pared(ClienteFalso):
+            def delete_batch(self, paths):
+                return ["no se deja" for _ in paths]
+
+        class Calma(ClienteFalso):
+            def delete_batch(self, paths):
+                raise RateLimited(5)
+
+        r = self.sync(Calma(), dias=7).purge(dry_run=False, now=self.ahora, limit=1)
+        self.assertTrue(r.more, "tras la pausa hay que seguir, no esperar una hora")
+
+        r = self.sync(Pared(), dias=7).purge(dry_run=False, now=self.ahora, limit=1)
+        self.assertFalse(r.more, "sin avance no hay que insistir")
 
 
 class TestEstado(Base):
@@ -662,16 +703,17 @@ class TestCortesDeRed(Base):
         self.assertEqual(s.workers, 7)
 
     def test_la_purga_se_detiene_sin_red(self):
-        """Sin red, insistir con 500 borrados encadena 500 esperas."""
+        """Sin red, insistir con los demás lotes solo encadena esperas."""
         for i in range(5):
             self.archivar(f"Timbre/v{i}.mp4", edad_dias=30)
         for f in self.store.files_by_age():
             self.store.mark_uploaded(f.id, f"/FrigateVault/{f.rel_path}")
 
         class SinRed(ClienteFalso):
+            MAX_LOTE = 1
             intentos = 0
 
-            def delete(self, remote):
+            def delete_batch(self, paths):
                 SinRed.intentos += 1
                 raise DropboxNetworkError("sin conexión con Dropbox (ConnectError)")
 
@@ -694,6 +736,35 @@ class TestClienteSinRed(unittest.TestCase):
         with open(f, "wb") as fh:
             fh.write(b"x" * 10)
         return c, f
+
+    def borrar(self, *respuestas, n=2, **kw):
+        cola = list(respuestas)
+        c, _ = self.cliente(lambda req: httpx.Response(200, json=cola.pop(0)),
+                            access_token="a", expires_at=time.time() + 3600)
+        with mock.patch("frigatevault.dropbox.time.sleep"):
+            return c.delete_batch([f"/{i}.mp4" for i in range(n)], **kw)
+
+    def test_el_borrado_por_lotes_espera_a_que_acabe(self):
+        r = self.borrar({".tag": "async_job_id", "async_job_id": "j"},
+                        {".tag": "in_progress"},
+                        {".tag": "complete", "entries": [
+                            {".tag": "success", "metadata": {}},
+                            {".tag": "failure", "failure": {
+                                ".tag": "path_lookup", "path_lookup": {".tag": "not_found"}}},
+                            {".tag": "failure", "failure": {
+                                ".tag": "too_many_write_operations"}}]}, n=3)
+        self.assertEqual(r[:2], ["", ""], "que ya no esté es lo que se buscaba")
+        self.assertIn("too_many_write_operations", r[2])
+
+    def test_un_lote_fallido_no_se_da_por_borrado(self):
+        for mala in ({".tag": "failed", "failed": {".tag": "too_many_write_operations"}},
+                     {".tag": "complete", "entries": [{".tag": "success"}]}):
+            with self.subTest(mala), self.assertRaises(DropboxError):
+                self.borrar(mala)
+
+    def test_un_lote_que_no_acaba_se_deja_para_luego(self):
+        with self.assertRaises(DropboxNetworkError):
+            self.borrar({".tag": "async_job_id", "async_job_id": "j"}, timeout=-1)
 
     def test_un_timeout_al_subir_es_error_de_red(self):
         def handler(req):

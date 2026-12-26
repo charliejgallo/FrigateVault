@@ -12,7 +12,7 @@ async function api(path, opts) {
     // memoria—. Sin esto, el panel se queda mostrando listas vacías y el vídeo
     // falla con un "Format error" que no dice nada del problema real.
     location.reload();
-    throw new Error('sesión caducada');
+    throw new Error(T('sesión caducada'));
   }
   if (!r.ok) {
     let msg = r.statusText;
@@ -38,12 +38,12 @@ function bytes(n) {
 function dias(d, inalcanzable) {
   // El backend manda null cuando el límite no se alcanza nunca (inf no es JSON
   // válido), con una marca aparte para no confundirlo con "no se sabe".
-  if (inalcanzable) return 'nunca a este ritmo';
+  if (inalcanzable) return T('nunca a este ritmo');
   if (d === null || d === undefined) return '—';
-  if (!isFinite(d)) return 'nunca a este ritmo';
-  if (d > 730) return `${(d / 365).toFixed(1)} años`;
-  if (d < 1) return 'menos de un día';
-  return `${Math.round(d)} días`;
+  if (!isFinite(d)) return T('nunca a este ritmo');
+  if (d > 730) return T('{0} años', (d / 365).toFixed(1));
+  if (d < 1) return T('menos de un día');
+  return T('{0} días', Math.round(d));
 }
 const fecha = (t) => t ? new Date(t * 1000).toLocaleString() : '—';
 function tabla(tb, cols, filas) {
@@ -53,7 +53,7 @@ function tabla(tb, cols, filas) {
   const body = tb.createTBody();
   if (!filas.length) {
     const td = body.insertRow().insertCell();
-    td.colSpan = cols.length; td.className = 'note'; td.textContent = 'sin datos todavía';
+    td.colSpan = cols.length; td.className = 'note'; td.textContent = T('sin datos todavía');
     return;
   }
   filas.forEach((f) => {
@@ -89,7 +89,7 @@ async function cargarEstado() {
   const C = window.FVCharts;
   let s;
   try { s = await api('/api/status'); }
-  catch (e) { $('#salud').innerHTML = `<span class="dot bad"></span>sin servicio: ${e.message}`; return; }
+  catch (e) { $('#salud').innerHTML = '<span class="dot bad"></span>'; $('#salud').append(T('sin servicio: {0}', e.message)); return; }
 
   const m = s.mqtt, c = s.counters;
   const desde = m.last_message_at ? Math.round(Date.now() / 1000 - m.last_message_at) : null;
@@ -98,13 +98,13 @@ async function cargarEstado() {
   const h = s.health;
   const punto = { ok: 'ok', advertencia: 'warn', problema: 'bad' }[h.state] || 'warn';
   $('#salud').innerHTML = `<span class="dot ${punto}"></span><b id="salud-motivo"></b> · ` +
-    (m.connected ? 'MQTT conectado' : 'MQTT caído') +
-    (desde !== null ? ` · último mensaje hace ${desde}s` : ' · aún sin mensajes') +
-    (s.dry_run ? ' · <b>SIMULACIÓN</b>' : '');
+    (m.connected ? T('MQTT conectado') : T('MQTT caído')) + ' · ' +
+    (desde !== null ? T('último mensaje hace {0}s', desde) : T('aún sin mensajes')) +
+    (s.dry_run ? ` · <b>${T('SIMULACIÓN')}</b>` : '');
 
-  $('#salud-motivo').textContent = h.state === 'ok' ? 'Todo en orden'
-    : h.state === 'arrancando' ? 'Arrancando'
-      : `${h.state === 'problema' ? 'Problema' : 'Advertencia'}: ${h.reason}`;
+  $('#salud-motivo').textContent = h.state === 'ok' ? T('Todo en orden')
+    : h.state === 'arrancando' ? T('Arrancando')
+      : `${T(h.state === 'problema' ? 'Problema' : 'Advertencia')}: ${h.reason}`;
 
   // Los motivos vienen calculados al momento; de los avisos solo se añade lo que
   // no es una avería, porque esos se refrescan cada medio minuto.
@@ -114,15 +114,15 @@ async function cargarEstado() {
   pintarFallidos(s.failures);
 
   const g = $('#estado'); g.innerHTML = '';
-  g.appendChild(stat('eventos procesados', c.processed,
-    `${c.skipped} sin vídeo · ${c.errors} con error`));
-  g.appendChild(stat('archivado (sesión)', bytes(c.archived_bytes)));
-  g.appendChild(stat('en el archivo', `${s.totals.files} ficheros`, bytes(s.totals.bytes)));
-  g.appendChild(stat('cola', s.queue, `${s.workers} trabajadores`));
-  g.appendChild(stat('por evento', `${c.median_seconds}s`, 'mediana'));
-  g.appendChild(stat('huecos', c.gaps,
-    c.gaps ? `${(c.gap_seconds || 0).toFixed(0)}s en total que Frigate ya no tenía`
-           : 'grabación completa'));
+  g.appendChild(stat(T('eventos procesados'), c.processed,
+    T('{0} sin vídeo · {1} con error', c.skipped, c.errors)));
+  g.appendChild(stat(T('archivado (sesión)'), bytes(c.archived_bytes)));
+  g.appendChild(stat(T('en el archivo'), T('{0} ficheros', s.totals.files), bytes(s.totals.bytes)));
+  g.appendChild(stat(T('cola'), s.queue, T('{0} trabajadores', s.workers)));
+  g.appendChild(stat(T('por evento'), `${c.median_seconds}s`, T('mediana')));
+  g.appendChild(stat(T('huecos'), c.gaps,
+    c.gaps ? T('{0}s en total que Frigate ya no tenía', (c.gap_seconds || 0).toFixed(0))
+           : T('grabación completa')));
 
   // -- series por hora
   try {
@@ -133,16 +133,16 @@ async function cargarEstado() {
     const totalEv = evs.reduce((a, x) => a + x.v, 0);
     const totalBy = bys.reduce((a, x) => a + x.v, 0);
 
-    $('#ev-h-valor').innerHTML = `${totalEv}<span class="unit">en 24 h</span>`;
+    $('#ev-h-valor').innerHTML = `${totalEv}<span class="unit">${T('en 24 h')}</span>`;
     // Cuando el servicio lleva poco tiempo, casi todo el gráfico son horas
     // anteriores a su arranque. Decirlo evita leerlas como "no pasó nada".
     const conDatos = p.filter((x) => x.events > 0 || x.bytes > 0).length;
-    const aviso = conDatos < 4 ? ` · solo ${conDatos} h con datos` : '';
-    $('#ev-h-sub').textContent = `pico ${Math.max(...evs.map((x) => x.v), 0)}/h${aviso}`;
+    const aviso = conDatos < 4 ? ' · ' + T('solo {0} h con datos', conDatos) : '';
+    $('#ev-h-sub').textContent = T('pico {0}/h', Math.max(...evs.map((x) => x.v), 0)) + aviso;
     $('#ev-h-chart').replaceChildren(C.barras(evs, { color: 'var(--accent)' }));
 
-    $('#by-h-valor').innerHTML = `${bytes(totalBy)}<span class="unit">en 24 h</span>`;
-    $('#by-h-sub').textContent = `${bytes(totalBy / 24)}/h de media`;
+    $('#by-h-valor').innerHTML = `${bytes(totalBy)}<span class="unit">${T('en 24 h')}</span>`;
+    $('#by-h-sub').textContent = T('{0}/h de media', bytes(totalBy / 24));
     $('#by-h-chart').replaceChildren(C.barras(bys, {
       color: '#22c55e', formato: bytes,
     }));
@@ -153,17 +153,15 @@ async function cargarEstado() {
   if (f) {
     $('#ocupacion').replaceChildren(C.ocupacion(f.used_bytes, f.quota_bytes, { formato: bytes }));
     const v = el('div', 'verdict' + (f.binding === 'espacio' ? ' warn' : ''));
-    const porTiempo = f.days_until_age_unreachable ? 'nunca a este ritmo'
-      : 'en ' + dias(f.days_until_age);
-    const porEspacio = f.days_until_quota_unreachable ? 'nunca a este ritmo'
-      : 'en ' + dias(f.days_until_quota);
-    v.innerHTML = `Manda el <b>${f.binding}</b>: la purga empezará en `
-      + `<b>${dias(f.days, f.days_unreachable)}</b>. Por tiempo vencería ${porTiempo}; `
-      + `por espacio, ${porEspacio}.`;
+    const porTiempo = f.days_until_age_unreachable ? T('nunca a este ritmo')
+      : T('en {0}', dias(f.days_until_age));
+    const porEspacio = f.days_until_quota_unreachable ? T('nunca a este ritmo')
+      : T('en {0}', dias(f.days_until_quota));
+    v.innerHTML = T('Manda el <b>{0}</b>: la purga empezará en <b>{1}</b>. Por tiempo vencería {2}; por espacio, {3}.', T(f.binding), dias(f.days, f.days_unreachable), porTiempo, porEspacio);
     v.style.marginTop = '14px';
     $('#ocupacion').appendChild(v);
     $('#ocup-sub').textContent = s.disk
-      ? `disco: ${bytes(s.disk.free)} libres de ${bytes(s.disk.total)}` : '';
+      ? T('disco: {0} libres de {1}', bytes(s.disk.free), bytes(s.disk.total)) : '';
   }
 
   try {
@@ -179,12 +177,12 @@ async function cargarEstado() {
     });
 
     tabla($('#camaras'), [
-      { t: 'cámara', v: (r) => r.camera },
-      { t: 'eventos', n: 1, v: (r) => r.events },
-      { t: 'con vídeo', n: 1, v: (r) => r.with_video },
-      { t: 'ocupa', n: 1, v: (r) => bytes(r.bytes) },
-      { t: '% del total', n: 1, v: (r) => `${(r.share * 100).toFixed(1)} %` },
-      { t: 'ritmo', n: 1, v: (r) => `${bytes(r.bytes_per_hour)}/h` },
+      { t: T('cámara'), v: (r) => r.camera },
+      { t: T('eventos'), n: 1, v: (r) => r.events },
+      { t: T('con vídeo'), n: 1, v: (r) => r.with_video },
+      { t: T('ocupa'), n: 1, v: (r) => bytes(r.bytes) },
+      { t: T('% del total'), n: 1, v: (r) => `${(r.share * 100).toFixed(1)} %` },
+      { t: T('ritmo'), n: 1, v: (r) => T('{0}/h', bytes(r.bytes_per_hour)) },
     ], cam.cameras);
     // Punto de color delante del nombre, como en la barra apilada.
     const tb = $('#camaras').tBodies[0];
@@ -200,57 +198,57 @@ async function cargarEstado() {
   const d = s.dropbox || {};
   const dr = $('#dbx-resumen'); dr.innerHTML = '';
   if (!d.configured) {
-    dr.appendChild(el('p', 'note', 'Sin autorizar. La copia fuera de casa está desactivada.'));
+    dr.appendChild(el('p', 'note', T('Sin autorizar. La copia fuera de casa está desactivada.')));
   } else {
     const gg = el('div', 'grid');
-    gg.appendChild(stat('subido', `${d.files} ficheros`, bytes(d.bytes)));
-    gg.appendChild(stat('en cola', d.pending, d.stuck ? `${d.stuck} atascados` : 'al día'));
-    gg.appendChild(stat('retención', `${d.retention_days} días`, d.remote_root));
-    if (d.workers) gg.appendChild(stat('subidas a la vez', d.workers,
+    gg.appendChild(stat(T('subido'), T('{0} ficheros', d.files), bytes(d.bytes)));
+    gg.appendChild(stat(T('en cola'), d.pending, d.stuck ? T('{0} atascados', d.stuck) : T('al día')));
+    gg.appendChild(stat(T('retención'), T('{0} días', d.retention_days), d.remote_root));
+    if (d.workers) gg.appendChild(stat(T('subidas a la vez'), d.workers,
       d.workers < d.max_workers
-        ? `bajado de ${d.max_workers}: Dropbox pidió calma`
-        : 'al máximo configurado'));
+        ? T('bajado de {0}: Dropbox pidió calma', d.max_workers)
+        : T('al máximo configurado')));
     dr.appendChild(gg);
     if (d.space) {
-      dr.appendChild(el('p', 'note', 'Espacio en Dropbox'));
+      dr.appendChild(el('p', 'note', T('Espacio en Dropbox')));
       dr.appendChild(C.ocupacion(d.space.used, d.space.allocated, { formato: bytes }));
     }
     if (d.needs_authorization) {
-      dr.appendChild(el('div', 'verdict bad', d.last_error || 'hay que reautorizar'));
+      dr.appendChild(el('div', 'verdict bad', d.last_error || T('hay que reautorizar')));
     }
   }
 
   // -- salud
   const sd = $('#salud-detalle'); sd.innerHTML = '';
   const filas = [
-    ['MQTT', m.connected ? 'conectado' : 'CAÍDO', `${m.messages} mensajes · ${m.events} eventos cerrados`],
-    ['Cola de archivado', `${s.queue} en espera`, `${s.workers} trabajadores`],
-    ['Aplazados por cola llena', c.dropped, c.dropped ? 'el archivado no da abasto' : ''],
-    ['Carpeta de Frigate', s.share.ok ? 'responde' : 'NO RESPONDE', s.share.error || ''],
-    ['Escritura en el NAS', s.nas.ok ? 'bien' : 'FALLA', s.nas.error || ''],
-    ['Vídeos sin sincronizar', s.failures.total,
-      s.failures.reviewed ? `${s.failures.reviewed} revisados` : ''],
-    ['Errores', c.errors, (c.last_error || '').slice(0, 80)],
-    ['En marcha desde hace', dias(s.uptime / 86400), ''],
+    ['MQTT', m.connected ? T('conectado') : T('CAÍDO'), T('{0} mensajes · {1} eventos cerrados', m.messages, m.events)],
+    [T('Cola de archivado'), T('{0} en espera', s.queue), T('{0} trabajadores', s.workers)],
+    [T('Aplazados por cola llena'), c.dropped, c.dropped ? T('el archivado no da abasto') : ''],
+    [T('Carpeta de Frigate'), s.share.ok ? T('responde') : T('NO RESPONDE'), s.share.error || ''],
+    [T('Escritura en el NAS'), s.nas.ok ? T('bien') : T('FALLA'), s.nas.error || ''],
+    [T('Vídeos sin sincronizar'), s.failures.total,
+      s.failures.reviewed ? T('{0} revisados', s.failures.reviewed) : ''],
+    [T('Errores'), c.errors, (c.last_error || '').slice(0, 80)],
+    [T('En marcha desde hace'), dias(s.uptime / 86400), ''],
   ];
   if (s.last_purge && s.last_purge.at) {
-    filas.push(['Última purga', `${s.last_purge.deleted} borrados`,
+    filas.push([T('Última purga'), T('{0} borrados', s.last_purge.deleted),
       `${bytes(s.last_purge.bytes_freed || 0)} · ${fecha(s.last_purge.at)}`]);
   }
   const t = document.createElement('table');
   tabla(t, [
-    { t: 'qué', v: (r) => r[0] },
-    { t: 'estado', v: (r) => String(r[1]) },
-    { t: 'detalle', v: (r) => r[2] },
+    { t: T('qué'), v: (r) => r[0] },
+    { t: T('estado'), v: (r) => String(r[1]) },
+    { t: T('detalle'), v: (r) => r[2] },
   ], filas);
   sd.appendChild(t);
-  $('#salud-sub').textContent = c.errors ? `${c.errors} errores` : 'sin errores';
+  $('#salud-sub').textContent = c.errors ? T('{0} errores', c.errors) : T('sin errores');
 
   const met = await api('/api/metrics?days=7').catch(() => null);
   if (met) {
     tabla($('#motivos'), [
-      { t: 'motivo', v: (r) => r.reason || '—' },
-      { t: 'eventos', n: 1, v: (r) => r.n },
+      { t: T('motivo'), v: (r) => r.reason || '—' },
+      { t: T('eventos'), n: 1, v: (r) => r.n },
     ], met.skip_reasons);
   }
 }
@@ -266,7 +264,7 @@ function pintarChips() {
     chip.onclick = () => { estadoCam[cam] = !on; pintarChips(); simular(); };
     c.appendChild(chip);
   });
-  if (!CAMARAS.length) c.appendChild(el('span', 'note', 'aún no se ha visto ninguna cámara'));
+  if (!CAMARAS.length) c.appendChild(el('span', 'note', T('aún no se ha visto ninguna cámara')));
 }
 
 function filtroDeUI() {
@@ -286,7 +284,7 @@ function simular() {
   clearTimeout(simPend);
   // Estimar sobre el histórico tarda varios segundos. Sin avisar, se queda el
   // resultado anterior y parece que tocar el filtro no ha hecho nada.
-  $('#veredicto').textContent = 'calculando…';
+  $('#veredicto').textContent = T('calculando…');
   $('#veredicto').className = 'verdict';
   simPend = setTimeout(async () => {
     const mio = ++simN;
@@ -301,7 +299,7 @@ function simular() {
         max_bytes: Math.round((Number($('#sim-tope').value) || 3072) * GIB),
       });
     } catch (e) {
-      if (mio === simN) $('#veredicto').textContent = `no se pudo simular: ${e.message}`;
+      if (mio === simN) $('#veredicto').textContent = T('no se pudo simular: {0}', e.message);
       return;
     }
     // Si mientras venía esta respuesta se tocó otro filtro, la que llega tarde
@@ -312,28 +310,26 @@ function simular() {
     const dur = r.days_until_quota;
     const v = $('#veredicto');
     v.className = 'verdict' + (inalcanzable ? '' : dur < 30 ? ' bad' : dur < 90 ? ' warn' : '');
-    v.innerHTML = `<b>${bytes(r.total_bytes_per_day)}/día</b> · ` +
-      `<b>${Math.round(r.selected_per_day)}</b> vídeos al día de ` +
-      `${Math.round(r.events_per_day)} eventos · el tope dura <b>${dias(dur)}</b>`;
+    v.innerHTML = T('<b>{0}/día</b> · <b>{1}</b> vídeos al día de {2} eventos · el tope dura <b>{3}</b>', bytes(r.total_bytes_per_day), Math.round(r.selected_per_day), Math.round(r.events_per_day), dias(dur, inalcanzable));
 
     const g = $('#sim-cifras'); g.innerHTML = '';
-    g.appendChild(stat('vídeo', bytes(r.video_bytes_per_day) + '/día'));
-    g.appendChild(stat('imágenes', bytes(r.snapshot_bytes_per_day) + '/día'));
-    g.appendChild(stat('retención alcanzable', dias(dur, inalcanzable),
+    g.appendChild(stat(T('vídeo'), T('{0}/día', bytes(r.video_bytes_per_day))));
+    g.appendChild(stat(T('imágenes'), T('{0}/día', bytes(r.snapshot_bytes_per_day))));
+    g.appendChild(stat(T('retención alcanzable'), dias(dur, inalcanzable),
       (!inalcanzable && dur < r.retention_days)
-        ? `no llegarás a los ${r.retention_days} días configurados` : ''));
-    g.appendChild(stat('muestra', `${r.sample_events} eventos`,
-      `${(r.days_observed * 24).toFixed(1)} h observadas` +
-      (r.measured ? '' : ' · tamaños estimados, aún sin medir')));
+        ? T('no llegarás a los {0} días configurados', r.retention_days) : ''));
+    g.appendChild(stat(T('muestra'), T('{0} eventos', r.sample_events),
+      T('{0} h observadas', (r.days_observed * 24).toFixed(1)) +
+      (r.measured ? '' : ' · ' + T('tamaños estimados, aún sin medir'))));
 
     const filas = Object.entries(r.by_camera).map(([k, x]) => ({ cam: k, ...x }));
     filas.sort((a, b) => b.video_bytes - a.video_bytes);
     tabla($('#sim-tabla'), [
-      { t: 'cámara', v: (f) => f.cam },
-      { t: 'eventos/día', n: 1, v: (f) => Math.round(f.events_per_day || 0) },
-      { t: 'con vídeo', n: 1, v: (f) => Math.round(f.selected_per_day || 0) },
-      { t: 'vídeo/día', n: 1, v: (f) => bytes(f.video_bytes) },
-      { t: 'imágenes/día', n: 1, v: (f) => bytes(f.snapshot_bytes) },
+      { t: T('cámara'), v: (f) => f.cam },
+      { t: T('eventos/día'), n: 1, v: (f) => Math.round(f.events_per_day || 0) },
+      { t: T('con vídeo'), n: 1, v: (f) => Math.round(f.selected_per_day || 0) },
+      { t: T('vídeo/día'), n: 1, v: (f) => bytes(f.video_bytes) },
+      { t: T('imágenes/día'), n: 1, v: (f) => bytes(f.snapshot_bytes) },
     ], filas);
   }, 180);
 }
@@ -355,8 +351,8 @@ $('#sim-aplicar').onclick = async () => {
       filter: filtroDeUI(),
     });
     await cargarConfig();
-    alert('Filtros aplicados. Afectan a los eventos que lleguen a partir de ahora.');
-  } catch (e) { alert(`No se pudo aplicar: ${e.message}`); }
+    alert(T('Filtros aplicados. Afectan a los eventos que lleguen a partir de ahora.'));
+  } catch (e) { alert(T('No se pudo aplicar: {0}', e.message)); }
 };
 
 // -- ajustes ---------------------------------------------------------------
@@ -374,17 +370,20 @@ async function cargarConfig() {
   $('#cfg-snap').checked = c.keep_snapshots;
   $('#cfg-clean').checked = c.keep_clean_copies;
   UMBRALES.forEach((k) => { $(`#cfg-h-${k}`).value = c.health[k]; });
+  $('#cfg-idioma').replaceChildren(...Object.entries(c.languages).map(([k, v]) => {
+    const o = el('option', '', v); o.value = k; o.selected = k === c.language; return o;
+  }));
   if (!$('#sim-tope').value) $('#sim-tope').value = Math.round(c.max_bytes_nas / GIB);
   $('#sim-snap').value = c.keep_clean_copies ? 'both' : c.keep_snapshots ? 'jpg' : 'none';
   (c.filter.exclude_cameras || []).forEach((cam) => { estadoCam[cam] = false; });
 
   tabla($('#cfg-conn'), [
-    { t: 'qué', v: (r) => r.k }, { t: 'valor', v: (r) => r.v },
+    { t: T('qué'), v: (r) => r.k }, { t: T('valor'), v: (r) => r.v },
   ], [
-    { k: 'servidor SMB', v: `${c.smb_host} / ${c.smb_share}` },
-    { k: 'raíz de Frigate', v: c.frigate_root },
-    { k: 'broker MQTT', v: `${c.mqtt_host} · ${c.mqtt_topic}` },
-    { k: 'archivo', v: c.archive_dir },
+    { k: T('servidor SMB'), v: `${c.smb_host} / ${c.smb_share}` },
+    { k: T('raíz de Frigate'), v: c.frigate_root },
+    { k: T('broker MQTT'), v: `${c.mqtt_host} · ${c.mqtt_topic}` },
+    { k: T('archivo'), v: c.archive_dir },
   ]);
 }
 
@@ -393,15 +392,23 @@ function avisoRetencion() {
   const malo = dbx >= nas;
   $('#cfg-aviso').style.color = malo ? 'var(--bad)' : '';
   $('#cfg-aviso').textContent = malo
-    ? `Dropbox (${dbx} d) debe retener MENOS que el NAS (${nas} d).`
-    : 'Dropbox debe retener siempre menos que el NAS. Con esa regla el NAS nunca '
-      + 'puede purgar algo que solo estuviera en la nube.';
+    ? T('Dropbox ({0} d) debe retener MENOS que el NAS ({1} d).', dbx, nas)
+    : T('Dropbox debe retener siempre menos que el NAS. Con esa regla el NAS nunca puede purgar algo que solo estuviera en la nube.');
   $('#cfg-guardar').disabled = $('#cfg-guardar2').disabled = malo;
 }
 ['#cfg-nas', '#cfg-dbx'].forEach((s) => $(s).addEventListener('input', avisoRetencion));
 
+$('#cfg-idioma').onchange = async () => {
+  try {
+    // Con lo que hay guardado y no con el formulario: puede tener cambios a medias.
+    const c = await api('/api/config');
+    await put('/api/config', { ...c, language: $('#cfg-idioma').value });
+    location.reload();
+  } catch (e) { $('#cfg-idioma-estado').textContent = T('error: {0}', e.message); }
+};
+
 async function guardarConfig(donde) {
-  donde.textContent = 'guardando…';
+  donde.textContent = T('guardando…');
   try {
     await put('/api/config', {
       retention_days_nas: Number($('#cfg-nas').value),
@@ -415,9 +422,9 @@ async function guardarConfig(donde) {
       filter: cfgActual.filter,
       health: Object.fromEntries(UMBRALES.map((k) => [k, Number($(`#cfg-h-${k}`).value)])),
     });
-    donde.textContent = 'guardado';
+    donde.textContent = T('guardado');
     await cargarConfig(); cargarEstado();
-  } catch (e) { donde.textContent = `error: ${e.message}`; }
+  } catch (e) { donde.textContent = T('error: {0}', e.message); }
 }
 $('#cfg-guardar').onclick = () => guardarConfig($('#cfg-estado'));
 $('#cfg-guardar2').onclick = () => guardarConfig($('#cfg-estado2'));
@@ -426,48 +433,46 @@ $('#cfg-guardar2').onclick = () => guardarConfig($('#cfg-estado2'));
 let planActual = null;
 
 async function cargarPurga() {
-  $('#purga-resumen').textContent = 'calculando…';
+  $('#purga-resumen').textContent = T('calculando…');
   try {
     const p = await post('/api/purge', { apply: false });
     planActual = p;
     const d = $('#purga-resumen'); d.innerHTML = '';
     if (!p.planned && !p.missing) {
-      d.appendChild(el('div', '', 'No hay nada que purgar.'));
+      d.appendChild(el('div', '', T('No hay nada que purgar.')));
       $('#purga-apply').disabled = true;
     } else {
-      const motivos = Object.entries(p.by_reason).map(([k, v]) => `${v} por ${k}`).join(', ');
+      const motivos = Object.entries(p.by_reason).map(([k, v]) => T('{0} por {1}', v, T(k))).join(', ');
       d.appendChild(el('div', 'verdict warn',
-        `Se borrarían ${p.planned} ficheros (${motivos}) y se liberarían ${bytes(p.bytes)}.`));
+        T('Se borrarían {0} ficheros ({1}) y se liberarían {2}.', p.planned, motivos, bytes(p.bytes))));
       $('#purga-apply').disabled = p.planned === 0;
     }
     if (p.unsafe) d.appendChild(el('p', 'note',
-      `${p.unsafe} ruta(s) registradas caen fuera del archivo; no se tocan.`));
+      T('{0} ruta(s) registradas caen fuera del archivo; no se tocan.', p.unsafe)));
     if (p.missing) d.appendChild(el('p', 'note',
-      `${p.missing} fichero(s) ya no estaban en disco; se cerrará su registro.`));
-    d.appendChild(el('p', 'note', `Corte: anterior a ${fecha(p.cutoff)}.`));
+      T('{0} fichero(s) ya no estaban en disco; se cerrará su registro.', p.missing)));
+    d.appendChild(el('p', 'note', T('Corte: anterior a {0}.', fecha(p.cutoff))));
 
     tabla($('#purga-tabla'), [
-      { t: 'motivo', v: (r) => r.reason },
-      { t: 'fecha del suceso', v: (r) => fecha(r.event_time) },
-      { t: 'tamaño', n: 1, v: (r) => bytes(r.size) },
-      { t: 'ruta', v: (r) => r.path },
+      { t: T('motivo'), v: (r) => T(r.reason) },
+      { t: T('fecha del suceso'), v: (r) => fecha(r.event_time) },
+      { t: T('tamaño'), n: 1, v: (r) => bytes(r.size) },
+      { t: T('ruta'), v: (r) => r.path },
     ], p.sample || []);
-  } catch (e) { $('#purga-resumen').textContent = `error: ${e.message}`; }
+  } catch (e) { $('#purga-resumen').textContent = T('error: {0}', e.message); }
 
   try {
     const r = await api('/api/reconcile');
     const d = $('#reconcile'); d.innerHTML = '';
     d.appendChild(el('div', '',
-      `${r.on_disk} ficheros en disco (${bytes(r.disk_bytes)}) · ` +
-      `${r.registered} registrados (${bytes(r.registered_bytes)})`));
+      T('{0} ficheros en disco ({1}) · {2} registrados ({3})', r.on_disk, bytes(r.disk_bytes), r.registered, bytes(r.registered_bytes))));
     if (r.orphans.length) d.appendChild(el('p', 'note',
-      `${r.orphans.length} huérfano(s), ${bytes(r.orphan_bytes)}: ocupan espacio que el ` +
-      `purgador no puede reclamar, porque solo borra lo que tiene registrado.`));
+      T('{0} huérfano(s), {1}: ocupan espacio que el purgador no puede reclamar, porque solo borra lo que tiene registrado.', r.orphans.length, bytes(r.orphan_bytes))));
     if (r.ghosts.length) d.appendChild(el('p', 'note',
-      `${r.ghosts.length} registro(s) sin fichero en disco.`));
+      T('{0} registro(s) sin fichero en disco.', r.ghosts.length)));
     if (!r.orphans.length && !r.ghosts.length)
-      d.appendChild(el('p', 'note', 'El disco y el registro coinciden.'));
-  } catch (e) { $('#reconcile').textContent = `error: ${e.message}`; }
+      d.appendChild(el('p', 'note', T('El disco y el registro coinciden.')));
+  } catch (e) { $('#reconcile').textContent = T('error: {0}', e.message); }
 }
 
 $('#purga-sim').onclick = cargarPurga;
@@ -475,13 +480,13 @@ $('#purga-apply').onclick = async () => {
   if (!planActual) return;
   // Bajar una retención puede volver purgables miles de ficheros de golpe: se
   // confirma con las cifras delante.
-  if (!confirm(`Se borrarán ${planActual.planned} ficheros y se liberarán `
-    + `${bytes(planActual.bytes)}.\n\nEsto no se puede deshacer. ¿Continuar?`)) return;
+  if (!confirm(T('Se borrarán {0} ficheros y se liberarán {1}.', planActual.planned, bytes(planActual.bytes)) + '\n\n'
+    + T('Esto no se puede deshacer. ¿Continuar?'))) return;
   try {
     const r = await post('/api/purge', { apply: true });
-    alert(`Borrados ${r.deleted} de ${r.planned} planeados. Liberado ${bytes(r.bytes_freed)}.`);
+    alert(T('Borrados {0} de {1} planeados. Liberado {2}.', r.deleted, r.planned, bytes(r.bytes_freed)));
     cargarPurga(); cargarEstado();
-  } catch (e) { alert(`Error: ${e.message}`); }
+  } catch (e) { alert(T('Error: {0}', e.message)); }
 };
 
 // -- avisos e informe ------------------------------------------------------
@@ -503,22 +508,22 @@ let fallidosOcupado = false;       // no repintar mientras se pulsa un botón
 async function accionFallidos(ruta, cuerpo, hecho) {
   const e = $('#fallidos-estado');
   fallidosOcupado = true;
-  e.textContent = 'un momento…';
+  e.textContent = T('un momento…');
   try {
     const r = await post(ruta, cuerpo);
     e.textContent = hecho(r);
-  } catch (err) { e.textContent = `error: ${err.message}`; }
+  } catch (err) { e.textContent = T('error: {0}', err.message); }
   fallidosOcupado = false;
   cargarEstado();
 }
-const reintentados = (r) => `${r.requeued} de vuelta en la cola`;
-const revisados = (r) => `${r.changed} actualizado(s)`;
+const reintentados = (r) => T('{0} de vuelta en la cola', r.requeued);
+const revisados = (r) => T('{0} actualizado(s)', r.changed);
 
 async function pintarFallidos(f) {
   $('#fallidos-card').hidden = !f.total;
   if (!f.total || fallidosOcupado) return;
   $('#fallidos-sub').textContent = f.reviewed
-    ? `${f.unreviewed} sin revisar · ${f.reviewed} revisados` : `${f.total}`;
+    ? T('{0} sin revisar · {1} revisados', f.unreviewed, f.reviewed) : `${f.total}`;
   $('#fallidos-revisar').disabled = !f.unreviewed;
 
   let d;
@@ -526,8 +531,8 @@ async function pintarFallidos(f) {
   if (fallidosOcupado) return;
   const tb = $('#fallidos'); tb.innerHTML = '';
   const cab = tb.createTHead().insertRow();
-  ['vídeo', 'cámara', 'fecha', 'destino', 'intentos', 'último error', 'estado', '']
-    .forEach((t) => cab.appendChild(el('th', t === 'intentos' ? 'n' : '', t)));
+  [T('vídeo'), T('cámara'), T('fecha'), T('destino'), T('intentos'), T('último error'), T('estado'), '']
+    .forEach((t) => cab.appendChild(el('th', t === T('intentos') ? 'n' : '', t)));
   const cuerpo = tb.createTBody();
   d.items.forEach((x) => {
     const tr = cuerpo.insertRow();
@@ -540,12 +545,12 @@ async function pintarFallidos(f) {
     celda(x.dest === 'dropbox' ? 'Dropbox' : 'NAS');
     celda(x.attempts, 'n');
     celda(x.error || '—').style.minWidth = '220px';
-    celda(x.retry_at ? 'reintentando' : x.reviewed_at ? 'revisado' : 'sin revisar');
+    celda(x.retry_at ? T('reintentando') : x.reviewed_at ? T('revisado') : T('sin revisar'));
     const b = el('div', 'row'); tr.insertCell().appendChild(b);
-    const re = el('button', 'ghost', 'Reintentar');
+    const re = el('button', 'ghost', T('Reintentar'));
     re.disabled = !!x.retry_at;
     re.onclick = () => accionFallidos('/api/failures/retry', { ids: [x.id] }, reintentados);
-    const rv = el('button', 'ghost', x.reviewed_at ? 'Quitar revisado' : 'Revisado');
+    const rv = el('button', 'ghost', x.reviewed_at ? T('Quitar revisado') : T('Revisado'));
     rv.onclick = () => accionFallidos('/api/failures/review',
       { ids: [x.id], reviewed: !x.reviewed_at }, revisados);
     b.append(re, rv);
@@ -561,29 +566,29 @@ async function cargarInforme() {
   const dias = Number($('#inf-dias').value);
   let r;
   try { r = await api(`/api/report?days=${dias}`); }
-  catch (e) { $('#inf-veredicto').textContent = `error: ${e.message}`; return; }
+  catch (e) { $('#inf-veredicto').textContent = T('error: {0}', e.message); return; }
 
   $('#inf-veredicto').textContent = r.verdict;
   $('#inf-sub').textContent = r.observed_days < r.days * 0.8
-    ? `solo ${r.observed_days.toFixed(1)} días observados` : '';
+    ? T('solo {0} días observados', r.observed_days.toFixed(1)) : '';
 
   const g = $('#inf-cifras'); g.innerHTML = '';
-  g.appendChild(stat('eventos vistos', r.events, `${r.with_video} con vídeo`));
-  g.appendChild(stat('archivado', bytes(r.bytes), `${r.files} ficheros · ${r.videos} vídeos`));
-  g.appendChild(stat('ritmo', `${bytes(r.bytes_per_day)}/día`));
-  g.appendChild(stat('a Dropbox', bytes(r.to_dropbox.bytes), `${r.to_dropbox.files} ficheros`));
-  if (r.purged.files) g.appendChild(stat('purgado', bytes(r.purged.bytes),
-    `${r.purged.files} ficheros`));
-  if (r.with_gaps) g.appendChild(stat('con huecos', r.with_gaps,
-    'vídeos a los que les faltaba grabación'));
+  g.appendChild(stat(T('eventos vistos'), r.events, T('{0} con vídeo', r.with_video)));
+  g.appendChild(stat(T('archivado'), bytes(r.bytes), T('{0} ficheros · {1} vídeos', r.files, r.videos)));
+  g.appendChild(stat(T('ritmo'), T('{0}/día', bytes(r.bytes_per_day))));
+  g.appendChild(stat(T('a Dropbox'), bytes(r.to_dropbox.bytes), T('{0} ficheros', r.to_dropbox.files)));
+  if (r.purged.files) g.appendChild(stat(T('purgado'), bytes(r.purged.bytes),
+    T('{0} ficheros', r.purged.files)));
+  if (r.with_gaps) g.appendChild(stat(T('con huecos'), r.with_gaps,
+    T('vídeos a los que les faltaba grabación')));
 
   const pts = r.by_day.map((d) => ({ t: Date.parse(d.dia) / 1000, v: d.bytes }));
   $('#inf-chart').replaceChildren(C.barras(pts, { color: '#22c55e', formato: bytes, alto: 110 }));
 
   tabla($('#inf-camaras'), [
-    { t: 'cámara', v: (x) => x.camera },
-    { t: 'eventos', n: 1, v: (x) => x.eventos },
-    { t: 'ocupa', n: 1, v: (x) => bytes(x.bytes) },
+    { t: T('cámara'), v: (x) => x.camera },
+    { t: T('eventos'), n: 1, v: (x) => x.eventos },
+    { t: T('ocupa'), n: 1, v: (x) => bytes(x.bytes) },
   ], r.by_camera);
   const tb = $('#inf-camaras').tBodies[0];
   if (tb) Array.from(tb.rows).forEach((tr, i) => {
@@ -595,10 +600,10 @@ async function cargarInforme() {
   try {
     const al = await api('/api/alerts');
     tabla($('#inf-avisos'), [
-      { t: 'cuándo', v: (a) => fecha(a.at) },
-      { t: 'estado', v: (a) => a.active ? 'activo' : 'resuelto' },
-      { t: 'aviso', v: (a) => a.title },
-      { t: 'detalle', v: (a) => a.detail },
+      { t: T('cuándo'), v: (a) => fecha(a.at) },
+      { t: T('estado'), v: (a) => a.active ? T('activo') : T('resuelto') },
+      { t: T('aviso'), v: (a) => a.title },
+      { t: T('detalle'), v: (a) => a.detail },
     ], al.history.slice().reverse());
   } catch (_) {}
 }
@@ -609,7 +614,7 @@ $('#inf-copiar').onclick = async () => {
   const t = await fetch(`/api/report?days=${dias}&fmt=text`).then((r) => r.text());
   try {
     await navigator.clipboard.writeText(t);
-    $('#inf-sub').textContent = 'copiado al portapapeles';
+    $('#inf-sub').textContent = T('copiado al portapapeles');
   } catch (_) {
     // El portapapeles necesita contexto seguro; sin él, se muestra para copiar a mano.
     const p = el('pre', '', t);
@@ -622,59 +627,58 @@ $('#inf-copiar').onclick = async () => {
 async function cargarDropbox() {
   let d;
   try { d = await api('/api/dropbox/status'); }
-  catch (e) { $('#dbx-estado').textContent = `error: ${e.message}`; return; }
+  catch (e) { $('#dbx-estado').textContent = T('error: {0}', e.message); return; }
 
   const g = $('#dbx-estado'); g.innerHTML = '';
-  g.appendChild(stat('estado', d.configured ? 'autorizado' : 'sin autorizar',
+  g.appendChild(stat(T('estado'), d.configured ? T('autorizado') : T('sin autorizar'),
     d.account || ''));
-  g.appendChild(stat('en la cola', d.pending, d.stuck ? `${d.stuck} atascados` : ''));
-  g.appendChild(stat('subido', `${d.files} ficheros`, bytes(d.bytes)));
-  g.appendChild(stat('retención', `${d.retention_days} días`, d.remote_root));
+  g.appendChild(stat(T('en la cola'), d.pending, d.stuck ? T('{0} atascados', d.stuck) : ''));
+  g.appendChild(stat(T('subido'), T('{0} ficheros', d.files), bytes(d.bytes)));
+  g.appendChild(stat(T('retención'), T('{0} días', d.retention_days), d.remote_root));
   if (d.space) {
     const pct = d.space.allocated ? 100 * d.space.used / d.space.allocated : 0;
-    g.appendChild(stat('espacio en Dropbox', bytes(d.space.used),
-      `de ${bytes(d.space.allocated)} (${pct.toFixed(1)} %)`));
+    g.appendChild(stat(T('espacio en Dropbox'), bytes(d.space.used),
+      T('de {0} ({1} %)', bytes(d.space.allocated), pct.toFixed(1))));
   }
   if (d.last_upload && d.last_upload.at) {
-    g.appendChild(stat('última tanda', `${d.last_upload.uploaded} subidos`,
+    g.appendChild(stat(T('última tanda'), T('{0} subidos', d.last_upload.uploaded),
       `${bytes(d.last_upload.bytes)} · ${fecha(d.last_upload.at)}`));
   }
 
   const av = $('#dbx-aviso'); av.innerHTML = '';
   if (d.paused_until > Date.now() / 1000) {
     av.appendChild(el('div', 'verdict warn',
-      `Dropbox pidió esperar; se reanuda ${fecha(d.paused_until)}.`));
+      T('Dropbox pidió esperar; se reanuda {0}.', fecha(d.paused_until))));
   }
   if (d.needs_authorization) {
     const v = el('div', 'verdict bad');
-    v.innerHTML = '<b>Hay que arreglar los permisos de la app.</b> ' +
-      (d.last_error || '') + '<br>Nada se ha marcado como fallido: la cola espera intacta.';
+    v.append(el('b', '', T('Hay que arreglar los permisos de la app.')), ` ${d.last_error || ''} `,
+      T('Nada se ha marcado como fallido: la cola espera intacta.'));
     av.appendChild(v);
   }
   if (d.stuck) {
     av.appendChild(el('p', 'note',
-      `${d.stuck} fichero(s) agotaron sus reintentos y salieron de la cola para no ` +
-      `bloquear a los de detrás. Están en Resumen, con su motivo; también puedes devolverlos con "Reintentar los atascados".`));
+      T('{0} fichero(s) agotaron sus reintentos y salieron de la cola para no bloquear a los de detrás. Están en Resumen, con su motivo; también puedes devolverlos con «Reintentar los atascados».', d.stuck)));
   }
   const t = d.trend || {};
   if (t.known) {
     const p = el('p', 'note');
     if (t.draining === true) {
       const h = Math.round(t.minutes_to_empty / 60);
-      p.textContent = `Subiendo ${t.uploads_per_min}/min: la cola se vacía en `
-        + (h >= 2 ? `unas ${h} horas.` : `${t.minutes_to_empty} minutos.`);
+      p.textContent = h >= 2
+        ? T('Subiendo {0}/min: la cola se vacía en unas {1} horas.', t.uploads_per_min, h)
+        : T('Subiendo {0}/min: la cola se vacía en {1} minutos.', t.uploads_per_min, t.minutes_to_empty);
     } else if (t.draining === false) {
       const v = el('div', 'verdict bad');
-      v.innerHTML = `<b>La cola crece.</b> ${t.warning} `
-        + `Entran ${Math.abs(t.queue_change_per_min)} ficheros/min más de los que salen: `
-        + `aprieta los filtros o sube menos cámaras a Dropbox.`;
+      v.append(el('b', '', T('La cola crece.')), ` ${t.warning || ''} `,
+        T('Entran {0} ficheros/min más de los que salen: aprieta los filtros o sube menos cámaras a Dropbox.', Math.abs(t.queue_change_per_min)));
       av.appendChild(v);
     } else {
-      p.textContent = `Subiendo ${t.uploads_per_min}/min: la cola se mantiene estable.`;
+      p.textContent = T('Subiendo {0}/min: la cola se mantiene estable.', t.uploads_per_min);
     }
     if (p.textContent) av.appendChild(p);
   }
-  if (d.last_error) av.appendChild(el('p', 'note', `Último error: ${d.last_error}`));
+  if (d.last_error) av.appendChild(el('p', 'note', T('Último error: {0}', d.last_error)));
 
   $('#dbx-auth').style.display = d.configured ? 'none' : '';
   $('#dbx-gestion').style.display = d.configured ? '' : 'none';
@@ -682,64 +686,64 @@ async function cargarDropbox() {
 
 $('#dbx-url').onclick = async () => {
   const key = $('#dbx-key').value.trim();
-  if (!key) { $('#dbx-auth-estado').textContent = 'Falta la App key.'; return; }
+  if (!key) { $('#dbx-auth-estado').textContent = T('Falta la App key.'); return; }
   try {
     const r = await post('/api/dropbox/auth-url', { app_key: key });
     $('#dbx-enlace').href = r.url;
     $('#dbx-paso2').style.display = '';
     $('#dbx-auth-estado').textContent = '';
-  } catch (e) { $('#dbx-auth-estado').textContent = `error: ${e.message}`; }
+  } catch (e) { $('#dbx-auth-estado').textContent = T('error: {0}', e.message); }
 };
 
 $('#dbx-confirmar').onclick = async () => {
-  $('#dbx-auth-estado').textContent = 'confirmando…';
+  $('#dbx-auth-estado').textContent = T('confirmando…');
   try {
     await post('/api/dropbox/authorize', {
       app_key: $('#dbx-key').value.trim(), code: $('#dbx-code').value.trim(),
     });
-    $('#dbx-auth-estado').textContent = 'autorizado';
+    $('#dbx-auth-estado').textContent = T('autorizado');
     $('#dbx-code').value = '';
     cargarDropbox();
-  } catch (e) { $('#dbx-auth-estado').textContent = `error: ${e.message}`; }
+  } catch (e) { $('#dbx-auth-estado').textContent = T('error: {0}', e.message); }
 };
 
 $('#dbx-olvidar').onclick = async () => {
-  if (!confirm('Se olvidará la autorización. Lo ya subido a Dropbox no se toca.')) return;
+  if (!confirm(T('Se olvidará la autorización. Lo ya subido a Dropbox no se toca.'))) return;
   await post('/api/dropbox/forget');
   cargarDropbox();
 };
 
 $('#dbx-subir').onclick = async () => {
-  $('#dbx-accion').textContent = 'subiendo…';
+  $('#dbx-accion').textContent = T('subiendo…');
   try {
     const r = await post('/api/dropbox/upload-now');
     $('#dbx-accion').textContent =
-      `subidos ${r.uploaded} (${bytes(r.bytes)}), ${r.skipped} omitidos, ${r.failed} con error`
+      T('subidos {0} ({1}), {2} omitidos, {3} con error', r.uploaded, bytes(r.bytes), r.skipped, r.failed)
       + (r.errors.length ? ` — ${r.errors[0]}` : '');
     cargarDropbox();
-  } catch (e) { $('#dbx-accion').textContent = `error: ${e.message}`; }
+  } catch (e) { $('#dbx-accion').textContent = T('error: {0}', e.message); }
 };
 
 $('#dbx-reintentar').onclick = async () => {
   const r = await post('/api/dropbox/retry');
-  $('#dbx-accion').textContent = `${r.requeued} fichero(s) devueltos a la cola`;
+  $('#dbx-accion').textContent = T('{0} fichero(s) devueltos a la cola', r.requeued);
   cargarDropbox();
 };
 
 $('#dbx-purgar').onclick = async () => {
   const r = await post('/api/dropbox/purge', { apply: false });
   $('#dbx-accion').textContent = r.deleted
-    ? `se borrarían ${r.deleted} ficheros de Dropbox (${bytes(r.bytes)})`
-    : 'no hay nada vencido en Dropbox';
+    ? T('se borrarían {0} ficheros de Dropbox ({1})', r.deleted, bytes(r.bytes))
+    : T('no hay nada vencido en Dropbox');
 };
 
 $('#dbx-purgar-ya').onclick = async () => {
   const p = await post('/api/dropbox/purge', { apply: false });
-  if (!p.deleted) { $('#dbx-accion').textContent = 'no hay nada vencido en Dropbox'; return; }
-  if (!confirm(`Se borrarán ${p.deleted} ficheros de Dropbox (${bytes(p.bytes)}).\n\n`
-    + `Seguirán en el NAS hasta que venzan allí. ¿Continuar?`)) return;
+  if (!p.deleted) { $('#dbx-accion').textContent = T('no hay nada vencido en Dropbox'); return; }
+  if (!confirm(T('Se borrarán {0} ficheros de Dropbox ({1}).', p.deleted, bytes(p.bytes)) + '\n\n'
+    + T('Seguirán en el NAS hasta que venzan allí. ¿Continuar?'))) return;
   const r = await post('/api/dropbox/purge', { apply: true });
-  $('#dbx-accion').textContent = `borrados ${r.deleted} de Dropbox (${bytes(r.bytes)})`;
+  $('#dbx-accion').textContent = T('borrados {0} de Dropbox ({1})', r.deleted, bytes(r.bytes));
   cargarDropbox();
 };
 
@@ -800,9 +804,9 @@ function tarjeta(e, indice = 99) {
                      src="/api/thumb/${thumb}" alt="">` : ''}
       ${e.starred ? '<span class="estrella">★</span>' : ''}
       <span class="badge">${dur}s</span>
-      ${!e.video_id ? '<span class="badge izq sinvideo">sin vídeo</span>'
-        : e.gaps ? `<span class="badge izq aviso" title="le faltan ${
-            (e.gap_seconds||0).toFixed(1)}s de grabación">-${faltan(e.gap_seconds)}</span>` : ''}
+      ${!e.video_id ? `<span class="badge izq sinvideo">${T('sin vídeo')}</span>`
+        : e.gaps ? `<span class="badge izq aviso" title="${
+            T('le faltan {0}s de grabación', (e.gap_seconds||0).toFixed(1))}">-${faltan(e.gap_seconds)}</span>` : ''}
     </div>
     <div class="pie"><b>${e.camera}</b> · ${e.label || '—'}
       <span class="dim">${hora}</span></div>`;
@@ -825,7 +829,7 @@ function pintarEventos() {
   g.hidden = !galeria; w.hidden = galeria;
 
   if (!EV.items.length) {
-    g.innerHTML = '<div class="vacio">No hay eventos que cumplan estos filtros.</div>';
+    g.innerHTML = `<div class="vacio">${T('No hay eventos que cumplan estos filtros.')}</div>`;
     $('#ev-tabla').innerHTML = '';
     return;
   }
@@ -837,13 +841,13 @@ function pintarEventos() {
   } else {
     tabla($('#ev-tabla'), [
       { t: '', v: (e) => e.starred ? '★' : '' },
-      { t: 'cuándo', v: (e) => new Date(e.start_time * 1000).toLocaleString() },
-      { t: 'cámara', v: (e) => e.camera },
-      { t: 'etiqueta', v: (e) => e.label || '—' },
-      { t: 'dura', n: 1, v: (e) => `${(e.duration || 0).toFixed(0)}s` },
-      { t: 'vídeo', v: (e) => e.video_id ? (e.gaps ? `sí (-${(e.gap_seconds||0).toFixed(0)}s)` : 'sí') : 'no' },
-      { t: 'ocupa', n: 1, v: (e) => bytes(e.bytes) },
-      { t: 'motivo', v: (e) => e.selected ? '' : (e.reason || '') },
+      { t: T('cuándo'), v: (e) => new Date(e.start_time * 1000).toLocaleString() },
+      { t: T('cámara'), v: (e) => e.camera },
+      { t: T('etiqueta'), v: (e) => e.label || '—' },
+      { t: T('dura'), n: 1, v: (e) => `${(e.duration || 0).toFixed(0)}s` },
+      { t: T('vídeo'), v: (e) => e.video_id ? (e.gaps ? T('sí (-{0}s)', (e.gap_seconds||0).toFixed(0)) : T('sí')) : T('no') },
+      { t: T('ocupa'), n: 1, v: (e) => bytes(e.bytes) },
+      { t: T('motivo'), v: (e) => e.selected ? '' : (e.reason || '') },
     ], EV.items);
     const tb = $('#ev-tabla').tBodies[0];
     if (tb) [...tb.rows].forEach((tr, i) => {
@@ -875,7 +879,7 @@ async function cargarEventos(mas = false) {
     // Contar sobre miles de filas tarda un par de segundos. Sin esto se queda
     // el número anterior en pantalla, y parece que el filtro no ha hecho nada
     // —confunde lo suficiente como para volver a pulsarlo—.
-    $('#ev-total').textContent = 'buscando…';
+    $('#ev-total').textContent = T('buscando…');
     $('#ev-galeria').style.opacity = '0.45';
   }
   const p = leerFiltros();
@@ -890,23 +894,24 @@ async function cargarEventos(mas = false) {
     pintarEventos();
     $('#ev-mas').innerHTML = '';
     if (r.has_more) {
-      const b = el('button', 'ghost', 'Cargar más');
+      const b = el('button', 'ghost', T('Cargar más'));
       b.onclick = () => cargarEventos(true);
       $('#ev-mas').appendChild(b);
     } else if (EV.items.length) {
-      $('#ev-mas').appendChild(el('span', 'note', 'no hay más eventos'));
+      $('#ev-mas').appendChild(el('span', 'note', T('no hay más eventos')));
     }
     if (!mas) {
       const c = await api(`/api/events/counts?${p}`).catch(() => null);
       if (mio === peticion) {
-        $('#ev-total').textContent = c
-          ? `${c.capped ? 'más de ' : ''}${c.events} eventos · ${bytes(c.bytes)}`
-          : '';
+        $('#ev-total').textContent = !c ? ''
+          : c.capped ? T('más de {0} eventos · {1}', c.events, bytes(c.bytes))
+            : T('{0} eventos · {1}', c.events, bytes(c.bytes));
       }
     }
   } catch (e) {
     if (mio === peticion) {
-      $('#ev-galeria').innerHTML = `<div class="vacio">error: ${e.message}</div>`;
+      $('#ev-galeria').innerHTML = '<div class="vacio"></div>';
+      $('#ev-galeria').firstChild.textContent = T('error: {0}', e.message);
     }
   }
   if (mio === peticion) {
@@ -945,7 +950,7 @@ $('#fl-limpiar').onclick = () => {
 
 $('#fl-vista').onclick = () => {
   EV.vista = EV.vista === 'galeria' ? 'tabla' : 'galeria';
-  $('#fl-vista').textContent = EV.vista === 'galeria' ? 'Ver como tabla' : 'Ver como galería';
+  $('#fl-vista').textContent = EV.vista === 'galeria' ? T('Ver como tabla') : T('Ver como galería');
   try { localStorage.setItem('fv_vista', EV.vista); } catch (_) {}
   pintarEventos();
 };
@@ -971,10 +976,10 @@ async function abrirDesdeURL() {
 async function explorar(path) {
   let r;
   try { r = await api(`/api/browse?path=${encodeURIComponent(path)}`); }
-  catch (e) { $('#share-ruta').textContent = `no se pudo leer: ${e.message}`; return; }
+  catch (e) { $('#share-ruta').textContent = T('no se pudo leer: {0}', e.message); return; }
 
   const nav = $('#share-ruta'); nav.innerHTML = '';
-  const raiz = el('span', 'crumb', '(raíz)'); raiz.onclick = () => explorar('');
+  const raiz = el('span', 'crumb', T('(raíz)')); raiz.onclick = () => explorar('');
   nav.appendChild(raiz);
   let acc = '';
   (r.path ? r.path.split('/') : []).forEach((p) => {
@@ -990,8 +995,8 @@ async function explorar(path) {
   const tb = $('#share-tabla');
   tabla(tb, [
     { t: '', v: (f) => f.tipo },
-    { t: 'nombre', v: (f) => f.nombre },
-    { t: 'tamaño', n: 1, v: (f) => f.dir ? '' : bytes(f.size) },
+    { t: T('nombre'), v: (f) => f.nombre },
+    { t: T('tamaño'), n: 1, v: (f) => f.dir ? '' : bytes(f.size) },
   ], filas);
   Array.from(tb.tBodies[0].rows).forEach((tr, i) => {
     const f = filas[i];
@@ -1000,8 +1005,10 @@ async function explorar(path) {
       tr.onclick = () => explorar(r.path ? `${r.path}/${f.nombre}` : f.nombre);
     }
   });
-  if (r.truncated) $('#share-tabla').insertAdjacentHTML('afterend',
-    '<p class="note">listado recortado a 200 ficheros</p>');
+  // Uno solo: cada carpeta que se abría dejaba otro aviso debajo.
+  document.querySelectorAll('#share .recortado').forEach((x) => x.remove());
+  if (r.truncated) $('#share-tabla').after(
+    el('p', 'note recortado', T('listado recortado a 200 ficheros')));
 }
 
 // -- arranque --------------------------------------------------------------
@@ -1011,6 +1018,7 @@ async function explorar(path) {
   try {
     const c = await api('/api/cameras');
     CAMARAS = c.cameras;
+    CAMARAS.forEach(FVCharts.colorDe);     // siempre en el mismo orden
     chipsDe('#fl-camaras', CAMARAS);
     chipsDe('#fl-etiquetas', ['person', 'dog', 'cat', 'car']);
     chipsDe('#fl-horas', Array.from({ length: 24 },
@@ -1019,7 +1027,7 @@ async function explorar(path) {
   try {
     const v = localStorage.getItem('fv_vista');
     if (v) { EV.vista = v; $('#fl-vista').textContent =
-      v === 'galeria' ? 'Ver como tabla' : 'Ver como galería'; }
+      v === 'galeria' ? T('Ver como tabla') : T('Ver como galería'); }
   } catch (_) {}
   abrirDesdeURL();
   pintarChips();

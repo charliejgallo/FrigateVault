@@ -19,6 +19,8 @@ services:
       - "8723:8723"
 
     environment:
+      FV_LANG: ${FV_LANG:-en}
+
       # -- Source: SMB share of the Home Assistant server --------------------
       FV_SMB_HOST: ${FV_SMB_HOST:?missing in .env}
       FV_SMB_SHARE: ${FV_SMB_SHARE:-media}

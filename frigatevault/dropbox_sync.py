@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from .db import Store
+from .i18n import tr
 from .dropbox import (DropboxAuthError, DropboxClient, DropboxError, DropboxFull,
                       DropboxNetworkError, RateLimited)
 
@@ -44,6 +45,7 @@ class DropboxPurgeResult:
     deleted: int = 0
     bytes: int = 0
     errors: list[str] = field(default_factory=list)
+    more: bool = False          # queda más por borrar
 
 
 class DropboxSync:
@@ -175,7 +177,7 @@ class DropboxSync:
                         # solo este fichero. Insistir con el resto empeora.
                         self.paused_until = time.time() + float(msg or 60)
                         res.paused_until = self.paused_until
-                        self.last_error = f"Dropbox pide esperar {msg}s"
+                        self.last_error = tr("Dropbox pide esperar {0}s", msg)
                         self._bajar_ritmo()
                         parar.set()
                     elif estado == "network":
@@ -188,8 +190,7 @@ class DropboxSync:
                         self.down_since = self.down_since or time.time()
                         self.paused_until = time.time() + self.PAUSA_RED
                         res.paused_until = self.paused_until
-                        self.last_error = (f"{msg}; se reintenta en "
-                                           f"{self.PAUSA_RED:.0f}s")
+                        self.last_error = tr("{0}; se reintenta en {1:.0f}s", msg, self.PAUSA_RED)
                         # Cuenta como queja, pero una por tanda: los ocho hilos
                         # que caen a la vez por el mismo corte son un solo
                         # suceso. Si los cortes se repiten a menudo, subir menos
@@ -290,7 +291,9 @@ class DropboxSync:
     # -- retención ---------------------------------------------------------
 
     def purge(self, *, dry_run: bool = True, now: float | None = None,
-              limit: int = 500) -> DropboxPurgeResult:
+              limit: int = 0) -> DropboxPurgeResult:
+        """Borra de Dropbox lo vencido. Con `limit`, solo una parte: `more` dice
+        si queda, para que quien llama pueda subir algo entre medias."""
         # `or` no vale: un `now` de 0 es falso y se acabaría usando la
         # hora actual en su lugar, que es justo lo que el parámetro
         # existe para evitar.
@@ -298,32 +301,35 @@ class DropboxSync:
         res = DropboxPurgeResult()
         if not self.client.configured:
             return res
-        corte = now - self.retention_days * DIA
+        filas = self.store.files_in_dropbox_older_than(
+            now - self.retention_days * DIA, limit=limit)
+        if dry_run:
+            res.deleted, res.bytes = len(filas), sum(r.size or 0 for r in filas)
+            return res
 
-        for row in self.store.files_in_dropbox_older_than(corte)[:limit]:
-            res.deleted += 1
-            res.bytes += row.size or 0
-            if dry_run:
-                continue
-            destino = self.store.dropbox_path(row.id) or self.remote_path(row.rel_path)
+        for i in range(0, len(filas), self.client.MAX_LOTE):
+            lote = filas[i:i + self.client.MAX_LOTE]
+            rutas = [self.store.dropbox_path(r.id) or self.remote_path(r.rel_path)
+                     for r in lote]
             try:
-                self.client.delete(destino)
-                self.store.mark_dbx_purged(row.id)
-                self.down_since = None
+                errores = self.client.delete_batch(rutas)
             except RateLimited as e:
                 self.paused_until = time.time() + e.retry_after
-                break
-            except DropboxNetworkError as e:
-                # Sin red, seguir con los demás solo encadena esperas de un
-                # minuto cada una; lo pendiente queda para la próxima purga.
-                res.errors.append(f"{destino}: {e}")
-                res.deleted -= 1
-                res.bytes -= row.size or 0
-                break
+                res.more = bool(limit)
+                return res
             except DropboxError as e:
-                res.errors.append(f"{destino}: {e}")
-                res.deleted -= 1
-                res.bytes -= row.size or 0
+                # Lo pendiente queda para la próxima; insistir con el resto solo
+                # encadenaría el mismo fallo.
+                res.errors.append(str(e))
+                break
+            hechos = [r for r, e in zip(lote, errores) if not e]
+            self.store.mark_dbx_purged([r.id for r in hechos])
+            self.down_since = None
+            res.deleted += len(hechos)
+            res.bytes += sum(r.size or 0 for r in hechos)
+            res.errors += [f"{p}: {e}" for p, e in zip(rutas, errores) if e]
+        # Sin avance no se pide otra vuelta: sería insistir contra una pared.
+        res.more = bool(limit and len(filas) >= limit and res.deleted)
         return res
 
     # -- estado ------------------------------------------------------------
@@ -356,8 +362,8 @@ class DropboxSync:
         elif cambio_min > 0.1:
             # Lo que de verdad hay que ver venir: entra más de lo que sale.
             out["draining"] = False
-            out["warning"] = ("la cola crece: entran más ficheros de los que se "
-                              "suben, y el retraso no dejará de aumentar")
+            out["warning"] = (tr("la cola crece: entran más ficheros de los que se suben, y el "
+                                "retraso no dejará de aumentar"))
         else:
             out["draining"] = None
         return out

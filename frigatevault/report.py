@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import time
 
+from .i18n import tr
+
 GIB = 1024 ** 3
 DIA = 86400.0
 
@@ -61,18 +63,20 @@ def build(store, forecast: dict, *, days: float = 7.0, now: float | None = None)
     bytes_dia = (arch["bytes"] or 0) / observado
 
     dias_restantes = forecast.get("days")
-    manda = forecast.get("binding", "?")
+    manda = tr(forecast.get("binding", "?"))
     if not isinstance(dias_restantes, (int, float)):
-        veredicto = ("A este ritmo el tope no se alcanza; la retención por tiempo "
-                     "manda sola.")
+        veredicto = (tr("A este ritmo el tope no se alcanza; la retención por tiempo "
+                        "manda sola."))
     elif forecast.get("purging"):
-        veredicto = (f"El archivo está en régimen: cada día se borra lo más antiguo, "
-                     f"y manda el {manda}.")
+        veredicto = (tr("El archivo está en régimen: cada día se borra lo más antiguo, "
+                        "y manda el {0}.",
+                        manda))
     elif dias_restantes <= 7:
-        veredicto = (f"Atención: la purga empieza en {dias_restantes:.0f} día(s) "
-                     f"y manda el {manda}.")
+        veredicto = (tr("Atención: la purga empieza en {0:.0f} día(s) y manda el {1}.",
+                        dias_restantes, manda))
     else:
-        veredicto = (f"La purga empezará en {dias_restantes:.0f} días; manda el {manda}.")
+        veredicto = (tr("La purga empezará en {0:.0f} días; manda el {1}.",
+                        dias_restantes, manda))
 
     return {
         "days": days,
@@ -98,29 +102,32 @@ def build(store, forecast: dict, *, days: float = 7.0, now: float | None = None)
 def as_text(r: dict) -> str:
     """El mismo informe en texto plano, para una notificación."""
     lineas = [
-        f"FrigateVault — últimos {r['days']:.0f} días",
+        tr("FrigateVault — últimos {0:.0f} días", r['days']),
         "",
-        f"Eventos vistos     : {r['events']}  ({r['with_video']} con vídeo)",
-        f"Archivado          : {r['files']} ficheros, {_human(r['bytes'])}",
-        f"Ritmo              : {_human(r['bytes_per_day'])}/día",
-        f"Copiado a Dropbox  : {r['to_dropbox']['files']} ficheros, "
-        f"{_human(r['to_dropbox']['bytes'])}",
+        tr("Eventos vistos     : {0}  ({1} con vídeo)",
+           r['events'], r['with_video']),
+        tr("Archivado          : {0} ficheros, {1}",
+           r['files'], _human(r['bytes'])),
+        tr("Ritmo              : {0}/día", _human(r['bytes_per_day'])),
+        tr("Copiado a Dropbox  : {0} ficheros, {1}",
+           r['to_dropbox']['files'], _human(r['to_dropbox']['bytes'])),
     ]
     if r["purged"]["files"]:
-        lineas.append(f"Purgado            : {r['purged']['files']} ficheros, "
-                      f"{_human(r['purged']['bytes'])}")
+        lineas.append(tr("Purgado            : {0} ficheros, {1}",
+                         r['purged']['files'], _human(r['purged']['bytes'])))
     if r["with_gaps"]:
-        lineas.append(f"Con huecos         : {r['with_gaps']} vídeos a los que les "
-                      f"faltaba grabación")
+        lineas.append(tr("Con huecos         : {0} vídeos a los que les faltaba "
+                         "grabación",
+                         r['with_gaps']))
     if r["quota_bytes"]:
         pct = 100 * r["used_bytes"] / r["quota_bytes"]
-        lineas.append(f"Ocupación          : {_human(r['used_bytes'])} de "
-                      f"{_human(r['quota_bytes'])} ({pct:.1f} %)")
-    lineas += ["", "Por cámara:"]
+        lineas.append(tr("Ocupación          : {0} de {1} ({2:.1f} %)",
+                         _human(r['used_bytes']), _human(r['quota_bytes']), pct))
+    lineas += ["", tr("Por cámara:")]
     for c in r["by_camera"]:
         lineas.append(f"  {c['camera']:14s} {c['eventos']:5d} eventos  "
                       f"{_human(c['bytes']):>10s}")
     lineas += ["", r["verdict"]]
     if r["observed_days"] < r["days"] * 0.8:
-        lineas.append(f"(solo se han observado {r['observed_days']:.1f} días)")
+        lineas.append(tr("(solo se han observado {0:.1f} días)", r['observed_days']))
     return "\n".join(lineas)

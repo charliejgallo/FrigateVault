@@ -19,6 +19,8 @@ import subprocess
 import threading
 import time
 
+from .i18n import tr
+
 log = logging.getLogger(__name__)
 
 THUMB_WIDTH = 360
@@ -46,14 +48,14 @@ def resolve(store, file_id: int, archive_dir: str) -> tuple[str, dict]:
             "  FROM files f JOIN events e ON e.event_id = f.event_id"
             " WHERE f.id = ?", (file_id,)).fetchone()
     if r is None:
-        raise NotFound(f"no existe el fichero {file_id}")
+        raise NotFound(tr("no existe el fichero {0}", file_id))
 
     raiz = os.path.realpath(archive_dir)
     full = os.path.realpath(os.path.join(raiz, r["rel_path"]))
     if full != raiz and not full.startswith(raiz + os.sep):
-        raise Unsafe(f"{r['rel_path']!r} queda fuera del archivo")
+        raise Unsafe(tr("{0!r} queda fuera del archivo", r['rel_path']))
     if not os.path.exists(full):
-        raise NotFound(f"{r['rel_path']} ya no está en disco")
+        raise NotFound(tr("{0} ya no está en disco", r['rel_path']))
     return full, dict(r)
 
 
@@ -132,7 +134,7 @@ class ThumbCache:
                      "-q:v", str(THUMB_QUALITY), "-f", "image2", tmp],
                     capture_output=True, text=True)
             if proc.returncode != 0 or not os.path.exists(tmp):
-                raise NotFound(f"no se pudo hacer la miniatura: {proc.stderr[:200]}")
+                raise NotFound(tr("no se pudo hacer la miniatura: {0}", proc.stderr[:200]))
         os.replace(tmp, destino)
 
     # -- mantenimiento -----------------------------------------------------

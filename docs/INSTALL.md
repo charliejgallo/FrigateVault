@@ -96,6 +96,7 @@ a change made in the panel.
 | `FV_SMB_AUTH` | `negotiate` or `ntlm` | `negotiate` |
 | `FV_FRIGATE_ROOT` | Folder inside the share | `frigate` |
 | `FV_MQTT_HOST`, `_PORT`, `_USER`, `_PASS`, `_TOPIC` | Frigate's broker | same host |
+| `FV_LANG` | `en`, `es` or `pt`: panel, alerts and entity names | `en` |
 | `FV_EXCLUDE_CAMERAS` | Cameras without video, comma separated | none |
 | `FV_KEEP_SNAPSHOTS`, `FV_KEEP_CLEAN` | Event snapshot / clean copy (Frigate ≤ 0.17) | `1` / `0` |
 | `FV_PRE_PADDING`, `FV_POST_PADDING` | Seconds before and after | `5` / `5` |

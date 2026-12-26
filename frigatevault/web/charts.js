@@ -20,6 +20,10 @@ function colorDe(nombre) {
   if (colorCache.has(nombre)) return colorCache.get(nombre);
   let h = 0;
   for (let i = 0; i < nombre.length; i++) h = (h * 31 + nombre.charCodeAt(i)) >>> 0;
+  // Dos cámaras del mismo color no se distinguen: si ya lo tiene otra, el
+  // siguiente libre, mientras queden.
+  const usados = new Set(colorCache.values());
+  while (colorCache.size < PALETA.length && usados.has(PALETA[h % PALETA.length])) h++;
   const c = PALETA[h % PALETA.length];
   colorCache.set(nombre, c);
   return c;
@@ -42,7 +46,7 @@ function barras(puntos, opts = {}) {
   cont.className = 'chart';
   if (!puntos.length) {
     cont.appendChild(Object.assign(document.createElement('p'),
-      { className: 'note', textContent: 'sin datos todavía' }));
+      { className: 'note', textContent: T('sin datos todavía') }));
     return cont;
   }
 

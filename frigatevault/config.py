@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
 
+from . import i18n
 from .auth import hash_password
 from .filters import VideoFilter
 from .health import Thresholds
@@ -93,6 +94,9 @@ def bootstrap(path: str = DEFAULT_PATH) -> bool:
             "batch": int(_env("DROPBOX_BATCH", "40")),
             "tokens_path": _env("DROPBOX_TOKENS", "/config/dropbox_tokens.json"),
         },
+        # Las instalaciones nuevas arrancan en inglés; las que ya existían, cuya
+        # configuración no dice nada, siguen en español.
+        "language": _env("LANG", "en"),
         # Cuándo unos vídeos perdidos pasan de advertencia a problema.
         "health": {
             "many": int(_env("FAIL_MANY", "10")),
@@ -143,6 +147,7 @@ class Config:
     retention_days_dropbox: int = 7
     max_bytes_nas: int = 3 * 1024**4          # 3 TB
     health: Thresholds = field(default_factory=Thresholds)
+    language: str = i18n.SOURCE
     _raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -261,6 +266,7 @@ def load(path: str = DEFAULT_PATH) -> Config:
                   retention_days_dropbox=int(r.get("dropbox_days", 7)),
                   max_bytes_nas=int(r.get("max_bytes_nas", 3 * 1024**4)),
                   health=Thresholds.from_dict(raw.get("health")),
+                  language=i18n.set_language(raw.get("language", i18n.SOURCE)),
                   _raw=raw)
     apply_env_password(cfg, path)
     return cfg

@@ -10,5 +10,6 @@ casaos-app*.yml
 data/
 notas/
 tests/
+tools/
 docs/
 *.md

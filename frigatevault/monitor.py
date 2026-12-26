@@ -14,6 +14,8 @@ import time
 from collections import deque
 from typing import Callable
 
+from .i18n import tr
+
 # Una comprobación que no vuelve es una avería: un disco de red colgado no da
 # error, simplemente no contesta.
 STALLED = 120.0
@@ -50,7 +52,7 @@ class Probe:
         with self._lock:
             desde, error = self.down_since, self.error
             if desde is None and self._empezada and now - self._empezada > STALLED:
-                desde, error = self._empezada, "no contesta"
+                desde, error = self._empezada, tr("no contesta")
         return {"ok": desde is None, "down_since": desde, "error": error}
 
 
@@ -58,7 +60,7 @@ def check_archive(path: str) -> None:
     """Escribe y borra un fichero: que el directorio exista no prueba nada si el
     disco se ha remontado en solo lectura."""
     if not os.path.isdir(path):
-        raise OSError(f"no existe {path}")
+        raise OSError(tr("no existe {0}", path))
     prueba = os.path.join(path, f".frigatevault-{os.getpid()}-{threading.get_ident()}.part")
     try:
         with open(prueba, "wb") as f:

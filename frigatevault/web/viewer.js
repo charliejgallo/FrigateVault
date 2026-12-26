@@ -34,11 +34,11 @@
     return `
       <header>
         <div>
-          <div class="titulo">${ev.camera} · ${ev.label || 'sin etiqueta'}</div>
+          <div class="titulo">${ev.camera} · ${ev.label || T('sin etiqueta')}</div>
           <div class="meta">${fecha(ev.start_time)} · ${dur.toFixed(0)}s${
-            ev.gaps ? ` · le faltan ${(ev.gap_seconds || 0).toFixed(0)}s de grabación` : ''}</div>
+            ev.gaps ? ' · ' + T('le faltan {0}s de grabación', (ev.gap_seconds || 0).toFixed(0)) : ''}</div>
         </div>
-        <button class="ghost cierra" data-a="cerrar">Cerrar ✕</button>
+        <button class="ghost cierra" data-a="cerrar">${T('Cerrar')} ✕</button>
       </header>
       <div class="escena" id="v-escena">
         ${ev.video_id
@@ -47,7 +47,7 @@
                     src="/api/media/${ev.video_id}"></video>`
           : ev.snapshot_id
             ? `<img class="grande" src="/api/media/${ev.snapshot_id}" alt="">`
-            : '<p class="dim">Este evento no tiene ni vídeo ni imagen.</p>'}
+            : `<p class="dim">${T('Este evento no tiene ni vídeo ni imagen.')}</p>`}
       </div>
       <div class="barra">
         ${ev.video_id ? `
@@ -55,32 +55,30 @@
           <div class="pista"><div class="avance" id="v-avance"></div><div id="v-huecos"></div></div>
         </div>` : ''}
         <div class="mandos">
-          <button data-a="prev" title="Anterior (P)">‹ Anterior</button>
+          <button data-a="prev" title="${T('Anterior (P)')}">‹ ${T('Anterior')}</button>
           ${ev.video_id ? `
-          <button data-a="play" id="v-play" title="Reproducir o pausar (espacio)">▶</button>
-          <button data-a="-5" title="Atrás 5s (←)">-5s</button>
-          <button data-a="-frame" title="Fotograma atrás (,)">◀|</button>
-          <button data-a="+frame" title="Fotograma adelante (.)">|▶</button>
-          <button data-a="+5" title="Adelante 5s (→)">+5s</button>
+          <button data-a="play" id="v-play" title="${T('Reproducir o pausar (espacio)')}">▶</button>
+          <button data-a="-5" title="${T('Atrás 5s (←)')}">-5s</button>
+          <button data-a="-frame" title="${T('Fotograma atrás (,)')}">◀|</button>
+          <button data-a="+frame" title="${T('Fotograma adelante (.)')}">|▶</button>
+          <button data-a="+5" title="${T('Adelante 5s (→)')}">+5s</button>
           <span class="tiempo" id="v-tiempo">0:00 / 0:00</span>
-          <select id="v-vel" title="Velocidad">
+          <select id="v-vel" title="${T('Velocidad')}">
             ${VELOCIDADES.map((v) => `<option value="${v}"${v === 1 ? ' selected' : ''}>${v}×</option>`).join('')}
           </select>
-          <button data-a="loop" id="v-loop" title="Repetir en bucle">Bucle</button>
-          <button data-a="mute" id="v-mute" title="Silencio (M)">🔊</button>
-          <button data-a="captura" title="Guardar el fotograma actual como imagen">Fotograma</button>
-          <button data-a="zoom-" title="Alejar">−</button>
-          <button data-a="zoom+" title="Acercar (rueda del ratón)">+</button>
-          <button data-a="full" title="Pantalla completa (F)">⛶</button>` : ''}
-          <button data-a="star" id="v-star" title="Marcar: la purga no lo tocará">
-            ${ev.starred ? '★ Marcado' : '☆ Marcar'}</button>
-          <button data-a="enlace" title="Copiar enlace directo a este evento">Enlace</button>
-          <button data-a="descargar" title="Descargar (D)">Descargar</button>
-          <button data-a="next" title="Siguiente (N)">Siguiente ›</button>
+          <button data-a="loop" id="v-loop" title="${T('Repetir en bucle')}">${T('Bucle')}</button>
+          <button data-a="mute" id="v-mute" title="${T('Silencio (M)')}">🔊</button>
+          <button data-a="captura" title="${T('Guardar el fotograma actual como imagen')}">${T('Fotograma')}</button>
+          <button data-a="zoom-" title="${T('Alejar')}">−</button>
+          <button data-a="zoom+" title="${T('Acercar (rueda del ratón)')}">+</button>
+          <button data-a="full" title="${T('Pantalla completa (F)')}">⛶</button>` : ''}
+          <button data-a="star" id="v-star" title="${T('Marcar: la purga no lo tocará')}">
+            ${ev.starred ? T('★ Marcado') : T('☆ Marcar')}</button>
+          <button data-a="enlace" title="${T('Copiar enlace directo a este evento')}">${T('Enlace')}</button>
+          <button data-a="descargar" title="${T('Descargar (D)')}">${T('Descargar')}</button>
+          <button data-a="next" title="${T('Siguiente (N)')}">${T('Siguiente')} ›</button>
         </div>
-        <div class="ayuda">espacio reproducir · ← → saltar 5s · , . fotograma ·
-          ↑ ↓ velocidad · F pantalla completa · M silencio · D descargar ·
-          P/N anterior y siguiente · Esc cerrar</div>
+        <div class="ayuda">${T('espacio reproducir · ← → saltar 5s · , . fotograma · ↑ ↓ velocidad · F pantalla completa · M silencio · D descargar · P/N anterior y siguiente · Esc cerrar')}</div>
       </div>`;
   }
 
@@ -93,7 +91,7 @@
     const falta = Math.min(ev.gap_seconds || 0, video.duration);
     const ancho = 100 * falta / video.duration;
     cont.innerHTML = `<div class="hueco" style="right:0; width:${ancho.toFixed(2)}%"
-      title="Faltan ${falta.toFixed(1)}s que Frigate ya no tenía"></div>`;
+      title="${T('Faltan {0}s que Frigate ya no tenía', falta.toFixed(1))}"></div>`;
   }
 
   function abrir(ev, opciones = {}) {
@@ -116,7 +114,7 @@
         // el `<video>` no distingue un 401 de un MP4 roto y dice "Format error".
         const a = await fetch('/api/auth').then((r) => r.json()).catch(() => null);
         if (a && a.required && !a.authenticated) { location.reload(); return; }
-        avisar('No se pudo reproducir este clip', true);
+        avisar(T('No se pudo reproducir este clip'), true);
       });
       video.addEventListener('loadedmetadata', () => pintarHuecos(ev, video));
       video.addEventListener('timeupdate', () => {
@@ -244,11 +242,11 @@
     const url = `${location.origin}/#evento=${encodeURIComponent(ev.event_id)}`;
     try {
       await navigator.clipboard.writeText(url);
-      avisar('Enlace copiado');
+      avisar(T('Enlace copiado'));
     } catch (_) {
       // El portapapeles necesita contexto seguro y esto va por http en la red
       // local: si no se puede, al menos se enseña para copiarlo a mano.
-      prompt('Copia el enlace:', url);
+      prompt(T('Copia el enlace:'), url);
     }
   }
 
@@ -260,12 +258,12 @@
         body: JSON.stringify({ starred: nuevo }),
       }).then((x) => x.json());
       ev.starred = nuevo;
-      $('#v-star').textContent = nuevo ? '★ Marcado' : '☆ Marcar';
-      avisar(nuevo ? 'Marcado: la purga no lo tocará' : 'Desmarcado');
+      $('#v-star').textContent = nuevo ? T('★ Marcado') : T('☆ Marcar');
+      avisar(nuevo ? T('Marcado: la purga no lo tocará') : T('Desmarcado'));
       if (r.stats && r.stats.warning) avisar(r.stats.warning, true);
       document.dispatchEvent(new CustomEvent('fv:marcado',
         { detail: { event_id: ev.event_id, starred: nuevo } }));
-    } catch (_) { avisar('No se pudo marcar', true); }
+    } catch (_) { avisar(T('No se pudo marcar'), true); }
   }
 
   function mover(d) {

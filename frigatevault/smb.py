@@ -22,6 +22,8 @@ import smbclient
 import smbclient.path
 import smbclient.shutil
 
+from .i18n import tr
+
 log = logging.getLogger(__name__)
 
 
@@ -140,7 +142,7 @@ class SmbClient:
             except Exception as e:  # noqa: BLE001 - la librería lanza de todo
                 ultimo = e
                 log.debug("SMB con %s falló: %s", protocolo, e)
-        raise SmbUnavailable(f"no se pudo conectar a {self.cfg.host}: {ultimo}") from ultimo
+        raise SmbUnavailable(tr("no se pudo conectar a {0}: {1}", self.cfg.host, ultimo)) from ultimo
 
     def ping(self, path: str = "") -> None:
         """Comprueba que el share contesta. Un solo intento y sin ruido en el log.
@@ -186,7 +188,7 @@ class SmbClient:
         """
         partes = [t for t in path.replace("\\", "/").split("/") if t not in ("", ".")]
         if any(t == ".." for t in partes):
-            raise SmbError(f"ruta no permitida: {path!r}")
+            raise SmbError(tr("ruta no permitida: {0!r}", path))
         base = rf"\\{self.cfg.host}\{self.cfg.share}"
         return rf"{base}\{chr(92).join(partes)}" if partes else base
 
@@ -241,7 +243,7 @@ class SmbClient:
                 # "No existe" es una respuesta, no un fallo de red: reintentarla
                 # gastaría el backoff entero por cada hora sin grabación.
                 if isinstance(e, OSError) and e.errno == errno.ENOENT:
-                    raise SmbNotFound(f"{what}: no existe") from e
+                    raise SmbNotFound(tr("{0}: no existe", what)) from e
                 last = e
                 if self._es_de_autenticacion(e):
                     # Rehacer la sesión nosotros, que sí sabemos con qué
@@ -259,7 +261,7 @@ class SmbClient:
                                 what, intento, self.retries, e, espera)
                     time.sleep(espera)
         clase = SmbUnavailable if self._es_de_conexion(last) else SmbError
-        raise clase(f"{what} falló tras {self.retries} intentos: {last}") from last
+        raise clase(tr("{0} falló tras {1} intentos: {2}", what, self.retries, last)) from last
 
     def listdir(self, path: str = "", *, missing_ok: bool = False) -> list[str]:
         try:
