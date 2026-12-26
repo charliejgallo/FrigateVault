@@ -1,6 +1,7 @@
 """Cambiar usuarios y contraseñas desde el panel: que se prueben antes, que no se
 filtren y que un fallo no deje el servicio sin las que funcionaban."""
 
+import contextlib
 import json
 import os
 import socket
@@ -85,6 +86,9 @@ class Broker:
             pass
 
     def cerrar(self):
+        # En Linux, `close` no despierta al que está en `accept`, que atendería a uno más.
+        with contextlib.suppress(OSError):
+            self.s.shutdown(socket.SHUT_RDWR)
         self.s.close()
 
 
